@@ -1,3 +1,6 @@
+import LeaveHandover from "./LeaveHandover";
+import { canReviewTicket } from "./leave";
+import { useTicketCoverage } from "./use-ticket-coverage";
 import { saveReply, bounded } from "./save-reply";
 import { subscribeTicketSources } from "./ticket-sources";
 import PendingPhotos from "./PendingPhotos";
@@ -103,6 +106,7 @@ function LoginScreen() {
 export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const { backup, coverage } = useTicketCoverage(user?.uid || "", profile?.role || "", profile?.status === "Active");
   // The authenticated profile selects the workspace on every device and entry URL.
   // Firebase rules continue to authorize each read and write.
   const operatorPortal = profile?.status === "Active" && isStaffRole(profile.role);
@@ -113,10 +117,10 @@ export default function App() {
   const [tickets, setTickets] = useState<TicketItem[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(true);
   const ticketsReady = useRef(false);
-  useDesktopNotifications(user?.uid || "", profile?.role || "", !!user && profile?.status === "Active", !ticketsLoading && ticketsReady.current, tickets);
+  useDesktopNotifications(user?.uid || "", backup ? "Ticket Backup" : profile?.role || "", !!user && profile?.status === "Active", !ticketsLoading && ticketsReady.current, tickets);
   useUpsReminders(user?.uid || "", profile?.status === "Active", !authLoading && !profileLoading);
   const [loadError, setLoadError] = useState("");
-  const [page, setPage] = useState<"Dashboard" | "Tickets" | "Users" | "Device Monitoring" | "UPS Reminders">(operatorPortal ? "Dashboard" : "Tickets");
+  const [page, setPage] = useState<"Dashboard" | "Tickets" | "Users" | "Device Monitoring" | "UPS Reminders" | "Leave & Handover">(operatorPortal ? "Dashboard" : "Tickets");
   const [menuOpen, setMenuOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [ticketPhotos, setTicketPhotos] = useState<File[]>([]);
@@ -235,19 +239,18 @@ export default function App() {
     if (operatorPortal && !isStaffRole(profile.role)) { setTickets([]); setTicketsLoading(false); return; }
     const own = query(ref(database, "tickets"), orderByChild("requesterId"), equalTo(user.uid));
     const sources = profile.role === "IT Technician"
-      ? [own, query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(user.uid))]
+      ? [own, query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(user.uid)), ...(backup ? [query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(""))] : [])]
       : [!operatorPortal || profile.role === "Employee" ? own : ref(database, "tickets")];
     return subscribeTicketSources(sources, onValue, (merged, ready) => {
       setTickets(Object.entries(merged).map(([id, item]) => ({ ...item as Omit<TicketItem, "id">, id })).sort((a,b) => b.createdAt-a.createdAt));
       ticketsReady.current = ready; setTicketsLoading(!ready); setLoadError("");
     }, error => { setTicketsLoading(false); setLoadError(issueMessage(error)); });
-  }, [user, profile?.id, profile?.role, profile?.status, offlineProfile]);
+  }, [user, profile?.id, profile?.role, profile?.status, offlineProfile, backup]);
   useEffect(() => {
-    if (!operatorPortal || profile?.role !== "IT Admin") { setUsers([]); return; }
-    return onValue(ref(database, "users"), (snapshot) => {
-      setUsers(Object.entries(snapshot.val() || {}).map(([id, item]) => ({ ...item as Omit<Profile, "id">, id })));
-    }, (error) => setLoadError(issueMessage(error)));
-  }, [profile?.role]);
+    if (!operatorPortal || !user || (profile?.role !== "IT Admin" && !backup)) { setUsers([]); return; }
+    const sources = profile?.role === "IT Admin" ? [ref(database, "users")] : [query(ref(database,"users"),orderByChild("role"),equalTo("IT Technician")),query(ref(database,"users"),orderByChild("role"),equalTo("IT Admin"))];
+    return subscribeTicketSources(sources, onValue, value => setUsers(Object.entries(value).map(([id,item])=>({...item as Omit<Profile,"id">,id}))), error => {setUsers([]);setLoadError(issueMessage(error));});
+  }, [profile?.role, user?.uid, backup]);
 
   useEffect(() => {
     if (!linkedTicket || !ticketsReady.current || ticketsLoading || !user || !profile || loadError) return;
@@ -381,15 +384,15 @@ export default function App() {
   }
   async function addNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedLive || !profile || !user || noteSubmitting.current || !(selectedLive.requesterId === user.uid || (operatorPortal && canUpdateTicket(profile.role, user.uid, selectedLive)))) return;
+    if (!selectedLive || !profile || !user || noteSubmitting.current || !(selectedLive.requesterId === user.uid || (operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup))))) return;
     const form = event.currentTarget;
     const value = replyDraft.trim() || (replyPhotos.length ? "Attached screenshot(s)." : "");
     if (!value || value.length > 4000) return;
     const fields: Partial<TicketItem> = {};
-    const canEdit = operatorPortal && canUpdateTicket(profile.role, user.uid, selectedLive);
+    const canEdit = operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup));
     if (canEdit) {
       if (ticketDraft.status !== undefined) fields.status = ticketDraft.status;
-      if (profile.role === "IT Admin" && (ticketDraft.priority !== undefined || ticketDraft.technicianId !== undefined)) {
+      if (canReviewTicket(profile.role, user.uid, selectedLive, backup) && (ticketDraft.priority !== undefined || ticketDraft.technicianId !== undefined)) {
         const priority = ticketDraft.priority ?? selectedLive.priority;
         const technician = technicians.find((person) => person.id === (ticketDraft.technicianId ?? selectedLive.technicianId));
         if (!priorities.includes(priority) || !technician) { notify("Choose a priority and an IT person before sending."); return; }
@@ -417,7 +420,7 @@ export default function App() {
         const token = await bounded(user.getIdToken());
         if (auth.currentUser?.uid !== user.uid) throw new Error("Your account changed. Sign in again.");
         await saveReply({ base: firebaseConfig.databaseURL, token, uid: user.uid, role: profile.role,
-          requesterId: selectedLive.requesterId, ...pending });
+          requesterId: selectedLive.requesterId, backup, ...pending });
         await retainPhotos(user.uid, pending.ticketId, replyPhotos);
         return { id: pending.ticketId };
       }, (id, file) => sendRetainedPhoto(id, file, uploadPhoto), (index, total) => setReplyProgress(`Uploading photo ${index} of ${total}…`));
@@ -500,7 +503,7 @@ export default function App() {
     <aside className={`sidebar ${menuOpen ? "mobile-open" : ""}`}>
       <div className="brand"><div className="brand-mark"><Headphones size={21} /></div><div><strong>Mountain Torq</strong><span>IT Helpdesk</span></div><button className="icon-btn close-mobile" onClick={() => setMenuOpen(false)}><X size={19}/></button></div>
       <nav className="sidebar-nav"><p className="nav-heading">Workspace</p>
-        {([... (operatorPortal ? ["Dashboard", "Tickets"] : ["Tickets"]), ...(operatorPortal && profile.role === "IT Admin" ? ["Users", "UPS Reminders"] : []), ...(operatorPortal && canViewMonitoring(profile.role) ? ["Device Monitoring"] : [])] as Array<typeof page>).map((name) => {
+        {([... (operatorPortal ? ["Dashboard", "Tickets"] : ["Tickets"]), ...(operatorPortal && profile.role === "IT Admin" ? ["Users", "UPS Reminders", "Leave & Handover"] : []), ...(operatorPortal && canViewMonitoring(profile.role) ? ["Device Monitoring"] : [])] as Array<typeof page>).map((name) => {
           const Icon = name === "Dashboard" ? LayoutDashboard : name === "Tickets" ? Ticket : name === "Device Monitoring" ? Monitor : name === "UPS Reminders" ? Clock3 : Users;
           return <button key={name} className={`nav-item ${page === name ? "active" : ""}`} onClick={() => { setPage(name); setMenuOpen(false); }}><Icon size={18}/>{!operatorPortal && name === "Tickets" ? "My requests" : name}</button>;
         })}
@@ -511,14 +514,16 @@ export default function App() {
     {menuOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)}/>}
     <main className="main"><header className="topbar"><button className="icon-btn menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={21}/></button><span className="header-title">Mountain Torq IT Helpdesk · {operatorPortal ? "Staff portal" : "Request portal"}</span><span className="header-account">{profile.email}</span></header>
       <div className="content">
+        {backup && <p className="outbox">Temporary ticket coverage for {coverage?.adminName}. You can review and assign unassigned requests until {new Date(coverage!.endAt).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})} (Malaysia time).</p>}
         {offlineProfile && <p className="outbox">Offline draft mode — you can save a new request. Your account and access will be verified before it is sent.</p>}
         <PendingPhotos uid={user.uid} busy={busy || noteBusy} onUploaded={() => { setPhotoRevision(revision => revision + 1); setPhotoWarning(null); }} />
         {window.mtDesktop ? <SavedRequests uid={user.uid} restore={entry => { setRestored(entry); pendingSubmission.current = null; setTicketPhotos(entry.photos.filter(p => !p.sent).map(p => p.file)); setCreateError(""); setCreateOpen(true); }} /> : <Outbox uid={user.uid} />}
-        <div className="page-heading"><div><h1>{page === "Dashboard" ? `Welcome, ${displayName(profile.name)}` : !operatorPortal ? "My requests" : page}</h1><p>{page === "Dashboard" ? "Your helpdesk at a glance." : page === "Tickets" ? operatorPortal ? "Review and manage support requests." : "Submit a request and follow its progress." : page === "Device Monitoring" ? "Computer health and performance across your locations." : page === "UPS Reminders" ? "Schedule staff reminders and review acknowledgments." : "Manage helpdesk accounts."}</p></div>
-          {page !== "Device Monitoring" && page !== "UPS Reminders" && <button className="primary-btn" onClick={() => { if (page === "Users") { setUserMode("create"); setUserError(""); setUserOpen(true); } else setCreateOpen(true); }}>{page === "Users" ? <UserPlus size={17}/> : <Plus size={17}/>} {page === "Users" ? "Create user" : "Submit request"}</button>}
+        <div className="page-heading"><div><h1>{page === "Dashboard" ? `Welcome, ${displayName(profile.name)}` : !operatorPortal ? "My requests" : page}</h1><p>{page === "Dashboard" ? "Your helpdesk at a glance." : page === "Tickets" ? operatorPortal ? "Review and manage support requests." : "Submit a request and follow its progress." : page === "Device Monitoring" ? "Computer health and performance across your locations." : page === "UPS Reminders" ? "Schedule staff reminders and review acknowledgments." : page === "Leave & Handover" ? "Arrange backup coverage and transfer open tickets." : "Manage helpdesk accounts."}</p></div>
+          {page !== "Device Monitoring" && page !== "UPS Reminders" && page !== "Leave & Handover" && <button className="primary-btn" onClick={() => { if (page === "Users") { setUserMode("create"); setUserError(""); setUserOpen(true); } else setCreateOpen(true); }}>{page === "Users" ? <UserPlus size={17}/> : <Plus size={17}/>} {page === "Users" ? "Create user" : "Submit request"}</button>}
         </div>
         {linkError && <div className="auth-message error workspace-error" role="alert">{linkError}</div>}
         {loadError && <div className="auth-message error workspace-error"><CircleAlert size={17}/>{loadError}</div>}
+        {page === "Leave & Handover" && profile.role === "IT Admin" && <LeaveHandover uid={user.uid} users={users} tickets={tickets}/>}
         {page === "Device Monitoring" && operatorPortal && <DeviceMonitoring role={profile.role}/>}
         {page === "UPS Reminders" && operatorPortal && <Reminders role={profile.role}/>}
         {page === "Dashboard" && <>
@@ -578,17 +583,17 @@ export default function App() {
     {profile.mustChangePassword && <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Change temporary password"><div className="modal-backdrop"/><form className="ticket-modal credential-modal password-change" onSubmit={changePassword}><div className="credential-icon"><ShieldCheck size={23}/></div><h2>Choose a new password</h2><p>Your temporary password must be changed before continuing.</p><label>New password<input name="newPassword" type="password" minLength={8} required autoFocus/></label><button className="primary-btn">Update password</button></form></div>}
     {selectedLive && <div className="drawer-layer"><button className="drawer-backdrop" onClick={closeTicket}/><aside className="ticket-drawer"><div className="drawer-head"><span>Ticket #{selectedLive.id.slice(-7)}</span><button className="icon-btn" onClick={closeTicket}><X size={20}/></button></div><div className="drawer-body"><h2>{selectedLive.subject}</h2><p className="ticket-description">{selectedLive.description}</p><div className="detail-grid"><div><span>Requester</span><strong>{displayName(selectedLive.requester)}</strong></div><div><span>Created</span><strong>{displayDate(selectedLive.createdAt)}</strong></div><div><span>Department</span><strong>{selectedLive.department}</strong></div><div><span>Location</span><strong>{selectedLive.location}</strong></div><div><span>Category</span><strong>{selectedLive.category}</strong></div><div><span>Priority</span><strong>{selectedLive.reviewedAt ? selectedLive.priority : "Awaiting review"}</strong></div><div><span>Business impact</span><strong>{selectedLive.impact}</strong></div></div>
       <div className="request-review-info">{selectedLive.reviewedAt ? `Reviewed · ${selectedLive.priority} priority · Assigned to ${displayName(selectedLive.technician)}` : "Awaiting IT Admin review. Priority and assignment have not been set."}</div>
-      {operatorPortal && profile.role === "IT Admin" && <div className="admin-review-form">
+      {operatorPortal && canReviewTicket(profile.role, user.uid, selectedLive, backup) && <div className="admin-review-form">
         <h3>{selectedLive.reviewedAt ? "Update priority and assignment" : "Review request"}</h3>
         <label>1. Determine priority<select name="reviewPriority" disabled={noteBusy} value={ticketDraft.priority ?? (selectedLive.reviewedAt ? selectedLive.priority : "")} onChange={(e) => setTicketDraft((draft) => ({ ...draft, priority: e.target.value as Priority }))}><option value="" disabled>Select priority</option>{priorities.map((priority) => <option key={priority}>{priority}</option>)}</select></label>
         <label>2. Assign IT person<select name="technician" disabled={noteBusy} value={ticketDraft.technicianId ?? selectedLive.technicianId ?? ""} onChange={(e) => setTicketDraft((draft) => ({ ...draft, technicianId: e.target.value }))}><option value="" disabled>Select IT person</option>{technicians.map((person) => <option key={person.id} value={person.id}>{displayName(person.name)}{person.id === user.uid ? " (myself)" : ""}</option>)}</select></label>
       </div>}
-      <div className="ticket-controls"><label>Status<select value={ticketDraft.status ?? selectedLive.status} disabled={noteBusy || !operatorPortal || !canUpdateTicket(profile.role, user.uid, selectedLive)} onChange={(e) => setTicketDraft((draft) => ({ ...draft, status: e.target.value as Status }))}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label></div>
-      {operatorPortal && canUpdateTicket(profile.role, user.uid, selectedLive) && <p className="request-review-info" role="status">{Object.keys(ticketDraft).length ? "Unsent changes. " : ""}Status, priority, and assignment are saved and included in the email when you click Send reply.</p>}
+      <div className="ticket-controls"><label>Status<select value={ticketDraft.status ?? selectedLive.status} disabled={noteBusy || !operatorPortal || !(canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup))} onChange={(e) => setTicketDraft((draft) => ({ ...draft, status: e.target.value as Status }))}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label></div>
+      {operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)) && <p className="request-review-info" role="status">{Object.keys(ticketDraft).length ? "Unsent changes. " : ""}Status, priority, and assignment are saved and included in the email when you click Send reply.</p>}
       {photoWarning?.id === selectedLive.id && <div className="auth-message error attachment-warning" role="alert">{photoWarning.message}</div>}
-      <DriveAttachments key={`${selectedLive.id}-${photoRevision}`} ticketId={selectedLive.id} canUpload={selectedLive.requesterId === user.uid || profile.role === "IT Admin" || (operatorPortal && canUpdateTicket(profile.role, user.uid, selectedLive))}/>
+      <DriveAttachments key={`${selectedLive.id}-${photoRevision}`} ticketId={selectedLive.id} canUpload={selectedLive.requesterId === user.uid || profile.role === "IT Admin" || (operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)))}/>
       <h3>Updates</h3>{Object.entries(selectedLive.updates || {}).sort((a,b) => a[1].createdAt - b[1].createdAt).map(([id, note]) => <div className="ticket-note" key={id}><p>{note.text}</p><small>{displayName(note.author)} · {displayDate(note.createdAt)}</small></div>)}{!selectedLive.updates && <p className="muted-cell">No updates yet.</p>}
-      {(selectedLive.requesterId === user.uid || (operatorPortal && canUpdateTicket(profile.role, user.uid, selectedLive))) && <form className="ticket-note-form" onSubmit={addNote}><label>Reply / update<textarea name="note" onPaste={pasteReply} value={replyDraft} onChange={(e) => setReplyDraft(e.target.value)} rows={3} readOnly={!!pendingNote.current} required={!replyPhotos.length} maxLength={4000} disabled={noteBusy} placeholder="Write a reply, or paste a screenshot here (Ctrl + V)"/></label>{driveReady && <><p className="muted-cell">Paste a screenshot with Ctrl + V, or choose a photo below. Photos upload when you click Send reply. Maximum 5 photos per ticket.</p><TicketPhotoPicker files={replyPhotos} onChange={setReplyPhotos} disabled={noteBusy}/></>}{replyError && <div className="auth-message error" role="alert">{replyError}</div>}{noteBusy && <p role="status">{replyProgress} Please keep this page open.</p>}<button className="primary-btn" disabled={noteBusy}>{noteBusy ? "Sending…" : "Send reply"}</button></form>}
+      {(selectedLive.requesterId === user.uid || (operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)))) && <form className="ticket-note-form" onSubmit={addNote}><label>Reply / update<textarea name="note" onPaste={pasteReply} value={replyDraft} onChange={(e) => setReplyDraft(e.target.value)} rows={3} readOnly={!!pendingNote.current} required={!replyPhotos.length} maxLength={4000} disabled={noteBusy} placeholder="Write a reply, or paste a screenshot here (Ctrl + V)"/></label>{driveReady && <><p className="muted-cell">Paste a screenshot with Ctrl + V, or choose a photo below. Photos upload when you click Send reply. Maximum 5 photos per ticket.</p><TicketPhotoPicker files={replyPhotos} onChange={setReplyPhotos} disabled={noteBusy}/></>}{replyError && <div className="auth-message error" role="alert">{replyError}</div>}{noteBusy && <p role="status">{replyProgress} Please keep this page open.</p>}<button className="primary-btn" disabled={noteBusy}>{noteBusy ? "Sending…" : "Send reply"}</button></form>}
       {operatorPortal && profile.role === "IT Admin" && <div className="ticket-delete-section"><button type="button" className="danger-btn" onClick={() => { setDeleteError(""); setDeleteTarget(selectedLive); }}>Delete ticket</button></div>}
       </div></aside></div>}
     {deleteTarget && operatorPortal && profile.role === "IT Admin" && <div className="modal-layer" role="alertdialog" aria-modal="true" aria-labelledby="delete-ticket-title" aria-describedby="delete-ticket-description">
@@ -601,6 +606,7 @@ export default function App() {
     {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}
   </div>;
 }
+
 
 
 

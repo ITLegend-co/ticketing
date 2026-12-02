@@ -44,3 +44,10 @@ test('normal staff receive only updates on their own requests, without self-noti
   }
   assert.equal(desktopRecipient(assigned,'employee','Unknown'),false);
 });
+
+
+test('backup receives unassigned updates but not other technicians assignments',()=>{
+ assert.equal(desktopChanges([],[t],'backup','Ticket Backup').length,1);
+ assert.equal(desktopChanges([],[{...t,technicianId:'other'}],'backup','Ticket Backup').length,0);
+ assert.equal(desktopChanges([],[t],'backup','IT Technician').length,0);
+});

@@ -54,3 +54,20 @@ test('a fake JPEG is rejected by file content checks', () => {
   const { context } = service({ role: 'IT Admin', status: 'Active' }, own);
   assert.throws(() => context.upload_({ base64: Buffer.from('<script>alert(1)</script>').toString('base64'), mime: 'image/jpeg' }, { canUpload: true }), /JPG, PNG, or WebP/);
 });
+
+
+test('backup attachment access requires active coverage and an authorized unassigned query', () => {
+ for (const mode of ['active','expired','denied']) {
+  const context=vm.createContext({UrlFetchApp:{fetch:(url)=>{
+   let data={},status=200;
+   if(url.includes('identitytoolkit')) data={users:[{localId:'tech'}]};
+   else if(url.includes('/users/')) data={role:'IT Technician',status:'Active'};
+   else if(url.includes('/ticketCoverage/')) data={enabled:true,backupId:'tech',startAt:Date.now()-1000,endAt:Date.now()+(mode==='expired'?-1:60000)};
+   else if(new URL(url).searchParams.get('equalTo')==='""') {data={'ticket-1':{...own,requesterId:'other'}};if(mode==='denied')status=401;}
+   return {getResponseCode:()=>status,getContentText:()=>JSON.stringify(data)};
+  }}});
+  vm.runInContext(code,context);
+  if(mode==='active')assert.equal(context.authorize_(request).canUpload,true);
+  else assert.throws(()=>context.authorize_(request));
+ }
+});

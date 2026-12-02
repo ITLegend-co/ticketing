@@ -75,8 +75,17 @@ function mailChanges_(previous, current) {
   return events;
 }
 
-function mailRecipients_(event, profiles, emails) {
+function activeBackups_(coverage, profiles, at) {
+  return Object.keys(coverage || {}).filter(function(uid) {
+    const row = coverage[uid], person = profiles[uid], admin = profiles[row.adminId];
+    return row.enabled === true && row.backupId === uid && row.startAt <= at && at < row.endAt
+      && person && person.status === 'Active' && person.role === 'IT Technician'
+      && admin && admin.status === 'Active' && admin.role === 'IT Admin';
+  });
+}
+function mailRecipients_(event, profiles, emails, backups) {
   const ids = [event.ticket.requesterId, event.ticket.technicianId];
+  if (!event.ticket.technicianId) (backups || []).forEach(function(uid) { ids.push(uid); });
   Object.keys(profiles).forEach(function(id) { if (profiles[id].role === 'IT Admin') ids.push(id); });
   const seen = {};
   return ids.filter(function(id) {
@@ -153,6 +162,8 @@ function pollTicketNotifications() {
     properties.setProperty('HELPDESK_LAST_MAIL_POLL', String(Date.now()));
     const saved = loadMailState_(), state = saved.state;
     const profiles = ownerJson_(DATABASE_URL + '/users.json') || {};
+    const coverage = ownerJson_(DATABASE_URL + '/ticketCoverage.json') || {};
+    const backups = activeBackups_(coverage, profiles, Date.now());
     const current = mailSnapshot_(ownerJson_(DATABASE_URL + '/tickets.json') || {});
     const events = mailChanges_(state.tickets, current);
     state.queue = state.queue.concat(events);
@@ -169,12 +180,12 @@ function pollTicketNotifications() {
       const event = state.queue[0];
       event.retries = event.retries || {};
       event.failedRecipients = event.failedRecipients || [];
-      const recipients = mailRecipients_(event, profiles, emails).filter(function(person) { return !event.retryOnly || event.retryOnly === person.uid; });
+      const recipients = mailRecipients_(event, profiles, emails, backups).filter(function(person) { return !event.retryOnly || event.retryOnly === person.uid; });
       // Do not deliver an old assignment's details to someone who has lost access.
       const live = current[event.ticketId];
       const authorized = recipients.filter(function(person) {
         return event.kind === 'Ticket deleted' || (live && (person.uid === live.requesterId || profiles[person.uid].role === 'IT Admin'
-          || (person.uid === live.technicianId && live.reviewedAt > 0)));
+          || (!live.technicianId && backups.indexOf(person.uid) !== -1) || (person.uid === live.technicianId && live.reviewedAt > 0)));
       });
       let complete = true;
       for (let index = 0; index < authorized.length; index++) {
@@ -240,3 +251,4 @@ function retryFailedNotifications() {
     saved.state.failed = []; writeMailState_(saved.file, saved.state);
   } finally { lock.releaseLock(); }
 }
+

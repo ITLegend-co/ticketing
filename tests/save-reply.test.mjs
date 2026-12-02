@@ -23,3 +23,16 @@ test('offline replies make no network write and token refresh has a deadline',as
  await assert.rejects(saveReply(args,async()=>{throw Error('should not run');},false),/No internet/);
  await assert.rejects(bounded(new Promise(()=>{}),5),/timed out/);
 });
+
+
+test('backup checks unassigned queue and does not write when coverage is denied',async()=>{
+ for(const allowed of [true,false]) {
+  let count=0;
+  const run=saveReply({...args,backup:true},async(url,init)=>{
+   if(++count===1)return Response.json({});
+   if(count===2){assert.equal(new URL(url).searchParams.get('equalTo'),'""');return Response.json(allowed?{t:{}}:{},{status:allowed?200:401});}
+   assert.equal(init.method,'PATCH');return Response.json(null);
+  },true);
+  if(allowed){await run;assert.equal(count,3);}else{await assert.rejects(run,/expired or access was revoked/);assert.equal(count,2);}
+ }
+});

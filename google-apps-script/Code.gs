@@ -53,6 +53,13 @@ function authorize_(request) {
   const token = request.idToken;
   const profile = jsonRequest_(DATABASE_URL + '/users/' + encodeURIComponent(uid) + '.json?auth=' + encodeURIComponent(token));
   if (!profile || profile.status !== 'Active') throw new Error('This account does not have active helpdesk access.');
+  let backup = false;
+  if (profile.role === 'IT Technician') {
+    let coverage = null;
+    try { coverage = jsonRequest_(DATABASE_URL + '/ticketCoverage/' + encodeURIComponent(uid) + '.json?auth=' + encodeURIComponent(token)); } catch (error) { /* No delegation means ordinary technician access only. */ }
+    backup = coverage && coverage.enabled === true && coverage.backupId === uid && coverage.startAt <= Date.now() && Date.now() < coverage.endAt;
+    // Firebase enforces the delegating administrator's live status on the filtered read below.
+  }
   let ticket;
   if (profile.role === 'IT Admin' || profile.role === 'Management') {
     ticket = jsonRequest_(DATABASE_URL + '/tickets/' + request.ticketId + '.json?auth=' + encodeURIComponent(token));
@@ -68,10 +75,15 @@ function authorize_(request) {
       ticket = own && own[request.ticketId];
     }
   }
-  const allowed = ticket && (profile.role === 'IT Admin' || profile.role === 'Management' || ticket.requesterId === uid
+  if (!ticket && backup) {
+    const unassigned = jsonRequest_(DATABASE_URL + '/tickets.json?auth=' + encodeURIComponent(token)
+      + '&orderBy=' + encodeURIComponent(JSON.stringify('technicianId')) + '&equalTo=' + encodeURIComponent(JSON.stringify('')));
+    ticket = unassigned && unassigned[request.ticketId];
+  }
+  const allowed = ticket && (profile.role === 'IT Admin' || profile.role === 'Management' || (backup && !ticket.technicianId) || ticket.requesterId === uid
     || (profile.role === 'IT Technician' && ticket.technicianId === uid && ticket.reviewedAt > 0));
   if (!allowed) throw new Error('You do not have access to this request.');
-  return { uid: uid, ticketId: request.ticketId, canUpload: profile.role === 'IT Admin' || ticket.requesterId === uid
+  return { uid: uid, ticketId: request.ticketId, canUpload: profile.role === 'IT Admin' || (backup && !ticket.technicianId) || ticket.requesterId === uid
     || (profile.role === 'IT Technician' && ticket.technicianId === uid && ticket.reviewedAt > 0) };
 }
 
@@ -182,4 +194,5 @@ function sendWelcome_(request) {
     return { ok: true };
   } finally { lock.releaseLock(); }
 }
+
 

@@ -28,7 +28,7 @@ function service(previous = {}, current = { request: ticket }, options = {}) {
     UrlFetchApp: { fetch: (url, settings) => {
       calls.push({ url, settings });
       const data = url.includes('identitytoolkit') ? { users: Object.entries(emails).map(([localId, email]) => ({ localId, email })) }
-        : url.includes('/users.json') ? profiles : current;
+        : url.includes('/users.json') ? profiles : url.includes('/ticketCoverage.json') ? options.coverage || {} : current;
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify(data) };
     } },
   });
@@ -141,4 +141,15 @@ test('recipient retry backoff is respected while later events continue',()=>{
  s.context.pollTicketNotifications();
  assert.equal(s.state().queue[0].retries['requester@example.com'].attempts,before);
  assert.equal(s.sent.length,4);
+});
+
+
+
+test('only active backups receive new unassigned ticket mail during their coverage', () => {
+ const row={adminId:'admin',backupId:'tech',enabled:true,startAt:Date.now()-1000,endAt:Date.now()+60000};
+ const unassigned={...ticket,technicianId:'',technician:'',reviewedAt:0,priority:'Unreviewed'};
+ for(const [patch,expected] of [[{},true],[{enabled:false},false],[{endAt:Date.now()-1},false],[{startAt:Date.now()+100000},false],[{adminId:'suspended'},false]]) {
+  const s=service({}, {request:unassigned}, {coverage:{tech:{...row,...patch}}});s.context.pollTicketNotifications();
+  assert.equal(s.sent.some(m=>m.to==='tech@example.com'),expected);
+ }
 });

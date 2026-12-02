@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['database.rules.json', 'tests/monitoring-emulator.mjs', 'firebase.monitoring-tests.json', '.github/workflows/monitoring-rules.yml']
+    paths: ['database.rules.json', 'tests/monitoring-emulator.mjs', 'tests/leave-emulator.mjs', 'src/leave.ts', 'firebase.monitoring-tests.json', '.github/workflows/monitoring-rules.yml']
 permissions:
   contents: read
 jobs:
@@ -19,4 +19,5 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Test Firebase monitoring permissions
-        run: npx --yes firebase-tools emulators:exec --project demo-mtmonitor --config firebase.monitoring-tests.json --only auth,database "node tests/monitoring-emulator.mjs"
+        run: npx --yes firebase-tools emulators:exec --project demo-mtmonitor --config firebase.monitoring-tests.json --only auth,database "node tests/monitoring-emulator.mjs && node --experimental-strip-types tests/leave-emulator.mjs"
+

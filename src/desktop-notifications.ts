@@ -5,8 +5,8 @@ export type DesktopTicket = {
 };
 export function desktopRecipient(ticket: DesktopTicket, uid: string, role: string) {
   if (role === "Employee" || role === "Management") return !!uid && ticket.requesterId === uid;
-  if (role !== "IT Admin" && role !== "IT Technician") return false;
-  return ticket.technicianId ? ticket.technicianId === uid : role === "IT Admin";
+  if (role !== "IT Admin" && role !== "IT Technician" && role !== "Ticket Backup") return false;
+  return ticket.technicianId ? ticket.technicianId === uid : role === "IT Admin" || role === "Ticket Backup";
 }
 export function desktopChanges(previous: DesktopTicket[] | null, current: DesktopTicket[], uid: string, role: string) {
   if (!previous) return [];
@@ -33,3 +33,4 @@ export function desktopChanges(previous: DesktopTicket[] | null, current: Deskto
     return title ? [{ ticketId: ticket.id, title, body: `${ticket.subject} · ${ticket.status} · ${ticket.priority}${detail ? "\n" + detail : ""}` }] : [];
   });
 }
+
