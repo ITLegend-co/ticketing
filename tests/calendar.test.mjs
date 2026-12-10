@@ -1,0 +1,143 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { readFileSync } from "node:fs"
+import vm from "node:vm"
+import {
+  canUseCalendar,
+  canEditEvent,
+  parseCalendarTime,
+  overlapsDay,
+  monthDays,
+} from "../src/calendar.ts"
+test("IT-only calendar and assigned event edits", () => {
+  for (const role of ["Employee", "Management", ""])
+    assert.equal(canUseCalendar(role), false)
+  for (const role of ["IT Admin", "IT Technician"])
+    assert.equal(canUseCalendar(role), true)
+  assert.equal(
+    canEditEvent("IT Technician", "a", { source: "Helpdesk", assigneeId: "b" }),
+    false,
+  )
+  assert.equal(
+    canEditEvent("IT Technician", "a", { source: "Helpdesk", assigneeId: "a" }),
+    true,
+  )
+  assert.equal(canEditEvent("IT Admin", "a", { source: "Google" }), false)
+  assert.equal(canEditEvent("IT Admin", "a", { source: "Leave" }), false)
+})
+test("Malaysia dates and exclusive multi-day end", () => {
+  assert.equal(
+    parseCalendarTime("2026-12-10T09:00"),
+    Date.parse("2026-12-10T01:00:00Z"),
+  )
+  const event = {
+    startAt: parseCalendarTime("2026-12-10T23:00"),
+    endAt: parseCalendarTime("2026-12-12T00:00"),
+  }
+  assert.ok(overlapsDay(event, "2026-12-11"))
+  assert.ok(!overlapsDay(event, "2026-12-12"))
+  assert.equal(monthDays("2026-12").length, 42)
+  assert.equal(monthDays("2026-12")[0], "2026-11-30")
+})
+const code = readFileSync(
+  new URL("../google-apps-script/Calendar.gs", import.meta.url),
+  "utf8",
+)
+function worker(responses, previous = {}, calendarId = "team") {
+  let written
+  const urls = []
+  const ctx = vm.createContext({
+    DATABASE_URL: "https://database",
+    Date,
+    Number,
+    PropertiesService: {
+      getScriptProperties: () => ({ getProperty: () => calendarId }),
+    },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }),
+    },
+    ownerJson_: (url, options) => {
+      urls.push(url)
+      if (options) {
+        written = JSON.parse(options.payload)
+        return null
+      }
+      if (url.includes("/users.json"))
+        return {
+          admin: { name: "Admin", role: "IT Admin", status: "Active" },
+          employee: { name: "Other", role: "Employee", status: "Active" },
+        }
+      if (url.includes("/ticketCoverage.json")) return {}
+      if (url.includes("/calendarFeed.json")) return previous
+      const next = responses.shift()
+      if (next instanceof Error) throw next
+      return next
+    },
+  })
+  vm.runInContext(code, ctx)
+  return {
+    ctx,
+    urls,
+    run: () => {
+      ctx.syncITCalendar()
+      return written
+    },
+  }
+}
+const event = (id = "one") => ({
+  id,
+  summary: "Site visit",
+  start: { dateTime: "2026-12-10T09:00:00+08:00" },
+  end: { dateTime: "2026-12-10T10:00:00+08:00" },
+})
+test("complete paginated snapshot, recurrence instances, cancellation and deletion", () => {
+  const w = worker(
+    [
+      { items: [event("series_1")], nextPageToken: "p2" },
+      { items: [event("series_2"), { id: "cancelled", status: "cancelled" }] },
+    ],
+    { events: { "google-deleted": { source: "Google" } } },
+  )
+  const result = w.run()
+  assert.equal(Object.keys(result.events).length, 2)
+  assert.ok(result.events["google-series_2"])
+  assert.ok(!result.events["google-deleted"])
+  assert.ok(w.urls.some((u) => u.includes("pageToken=p2")))
+  assert.deepEqual(Object.keys(result.team), ["admin"])
+})
+test("failed page keeps prior snapshot, never partial results", () => {
+  const previous = {
+    calendarId: "team",
+    events: { old: { source: "Google", title: "Keep" } },
+    googleSyncedAt: 123,
+  }
+  const result = worker(
+    [{ items: [event()], nextPageToken: "p2" }, new Error("offline")],
+    previous,
+  ).run()
+  assert.ok(result.events.old)
+  assert.ok(!result.events["google-one"])
+  assert.equal(result.googleSyncedAt, 123)
+  assert.match(result.googleStatus, /failed/)
+})
+test("calendar change does not retain old calendar data; disconnect removes Google events", () => {
+  const previous = {
+    calendarId: "personal",
+    events: { old: { source: "Google" } },
+  }
+  assert.deepEqual(
+    Object.keys(worker([new Error("fail")], previous).run().events),
+    [],
+  )
+  assert.equal(worker([], previous, "").run().googleStatus, "Not connected")
+})
+test("all-day dates use Malaysia midnight and an exclusive end", () => {
+  const w = worker([])
+  const e = w.ctx.calendarEntry_({
+    start: { date: "2026-12-10" },
+    end: { date: "2026-12-12" },
+  })
+  assert.equal(e.startAt, Date.parse("2026-12-09T16:00:00Z"))
+  assert.equal(e.endAt - e.startAt, 2 * 86400000)
+  assert.equal(e.allDay, true)
+})

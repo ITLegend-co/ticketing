@@ -1,0 +1,46 @@
+export type CalendarEvent = {
+  id: string
+  title: string
+  startAt: number
+  endAt: number
+  location: string
+  notes: string
+  assigneeId: string
+  ticketId: string
+  status: string
+  category: string
+  createdBy: string
+  createdAt: number
+  source: "Helpdesk" | "Google" | "Leave"
+  allDay?: boolean
+}
+export const canUseCalendar = (role: string) =>
+  role === "IT Admin" || role === "IT Technician"
+export const canEditEvent = (role: string, uid: string, event: CalendarEvent) =>
+  event.source === "Helpdesk" &&
+  (role === "IT Admin" ||
+    (role === "IT Technician" && event.assigneeId === uid))
+export const malaysiaDate = (at: number) =>
+  new Date(at + 8 * 3600000).toISOString().slice(0, 10)
+export const malaysiaInput = (at: number) =>
+  new Date(at + 8 * 3600000).toISOString().slice(0, 16)
+export const parseCalendarTime = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
+    ? Date.parse(value + ":00+08:00")
+    : NaN
+export function overlapsDay(
+  event: Pick<CalendarEvent, "startAt" | "endAt">,
+  day: string,
+) {
+  const start = Date.parse(day + "T00:00:00+08:00")
+  return event.startAt < start + 86400000 && event.endAt > start
+}
+export function monthDays(month: string) {
+  const first = new Date(month + "-01T00:00:00Z")
+  const offset = (first.getUTCDay() + 6) % 7
+  return Array.from({ length: 42 }, (_, i) =>
+    new Date(first.getTime() + (i - offset) * 86400000)
+      .toISOString()
+      .slice(0, 10),
+  )
+}

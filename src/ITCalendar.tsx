@@ -1,0 +1,571 @@
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import { onValue, push, ref } from "firebase/database"
+import { auth, database, firebaseConfig } from "./firebase"
+import { sendOnline } from "./send-online"
+import { bounded } from "./save-reply"
+import {
+  canUseCalendar,
+  canEditEvent,
+  malaysiaDate,
+  malaysiaInput,
+  parseCalendarTime,
+  monthDays,
+  overlapsDay,
+  type CalendarEvent,
+} from "./calendar"
+import "./calendar.css"
+type Person = { id: string; name: string; role: string; status: string }
+type Ticket = { id: string; subject: string }
+type Feed = {
+  events?: Record<string, Omit<CalendarEvent, "id">>
+  team?: Record<string, { name: string }>
+  syncedAt?: number
+  googleStatus?: string
+  googleSyncedAt?: number
+  windowStart?: number
+  windowEnd?: number
+}
+const label = (name: string) =>
+  /^IT Verification$/i.test(name.trim()) ? "IT Admin" : name
+const time = (at: number) =>
+  new Date(at).toLocaleString("en-MY", {
+    timeZone: "Asia/Kuala_Lumpur",
+    dateStyle: "medium",
+    timeStyle: "short",
+  })
+export default function ITCalendar({
+  uid,
+  name,
+  role,
+  users,
+  tickets,
+  openTicket,
+}: {
+  uid: string
+  name: string
+  role: string
+  users: Person[]
+  tickets: Ticket[]
+  openTicket: (id: string) => void
+}) {
+  const draftId = useRef("")
+  const [events, setEvents] = useState<CalendarEvent[]>([]),
+    [feed, setFeed] = useState<Feed>({}),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false)
+  const [month, setMonth] = useState(malaysiaDate(Date.now()).slice(0, 7)),
+    [day, setDay] = useState(malaysiaDate(Date.now())),
+    [filter, setFilter] = useState("All"),
+    [person, setPerson] = useState("All")
+  const [editing, setEditing] = useState<CalendarEvent | null>(null),
+    [creating, setCreating] = useState(false),
+    [selected, setSelected] = useState<CalendarEvent | null>(null),
+    [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    if (!canUseCalendar(role)) return
+    const a = onValue(
+      ref(database, "calendarEvents"),
+      (snap) => {
+        setEvents(
+          Object.entries(snap.val() || {}).map(([id, value]) => ({
+            ...value as Omit<CalendarEvent, "id">,
+            id,
+          })),
+        )
+        setLoaded(true)
+      },
+      () => {
+        setEvents([])
+        setError(
+          "Calendar access is unavailable. Ask IT Admin to check the calendar database rules.",
+        )
+      },
+    )
+    const b = onValue(
+      ref(database, "calendarFeed"),
+      (snap) => setFeed(snap.val() || {}),
+      () => {
+        setFeed({})
+        setError(
+          "The shared calendar feed is unavailable. Ask IT Admin to check access.",
+        )
+      },
+    )
+    return () => {
+      a()
+      b()
+    }
+  }, [uid, role])
+  if (!canUseCalendar(role)) return null
+  const team = Object.fromEntries([
+    [uid, { name }],
+    ...Object.entries(feed.team || {}),
+    ...users
+      .filter((p) => p.status === "Active" && canUseCalendar(p.role))
+      .map((p) => [p.id, { name: p.name }] as const),
+  ])
+  const all = [
+    ...events,
+    ...Object.entries(feed.events || {}).map(([id, v]) => ({ ...v, id })),
+  ]
+  const visible = all
+    .filter(
+      (e) =>
+        (filter === "All" || e.source === filter) &&
+        (person === "All" || e.assigneeId === person),
+    )
+    .sort((a, b) => a.startAt - b.startAt)
+  const agenda = visible.filter((e) => overlapsDay(e, day))
+  async function write(id: string, payload: object | null) {
+    if (!navigator.onLine) throw Error("Go online to save calendar changes.")
+    const account = auth.currentUser
+    if (!account || account.uid !== uid) throw Error("Sign in again.")
+    const token = await bounded(account.getIdToken())
+    if (auth.currentUser?.uid !== uid) throw Error("Your account changed.")
+    await sendOnline(
+      `${firebaseConfig.databaseURL}/calendarEvents.json?auth=${encodeURIComponent(token)}`,
+      { [id]: payload },
+      navigator.onLine,
+      fetch,
+      "PATCH",
+    )
+  }
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setError("")
+    setBusy(true)
+    try {
+      const data = new FormData(e.currentTarget),
+        startAt = parseCalendarTime(String(data.get("start"))),
+        endAt = parseCalendarTime(String(data.get("end")))
+      if (
+        !Number.isFinite(startAt) ||
+        !Number.isFinite(endAt) ||
+        endAt <= startAt
+      )
+        throw Error("End time must be after start time.")
+      const title = String(data.get("title")).trim()
+      if (!title) throw Error("Enter an event title.")
+      const id =
+        editing?.id ||
+        (draftId.current ||= push(ref(database, "calendarEvents")).key!)
+      await write(id, {
+        title,
+        startAt,
+        endAt,
+        location: String(data.get("location") || ""),
+        notes: String(data.get("notes") || ""),
+        assigneeId: role === "IT Admin" ? String(data.get("assignee")) : uid,
+        ticketId: String(data.get("ticket") || ""),
+        status: String(data.get("status")),
+        category: String(data.get("category")),
+        createdBy: editing?.createdBy || uid,
+        createdAt: editing?.createdAt || Date.now(),
+        updatedAt: Date.now(),
+        source: "Helpdesk",
+      })
+      setCreating(false)
+      setEditing(null)
+      setSelected(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save event.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  function move(n: number) {
+    const d = new Date(month + "-01T00:00:00Z")
+    d.setUTCMonth(d.getUTCMonth() + n)
+    const m = d.toISOString().slice(0, 7)
+    setMonth(m)
+    setDay(m + "-01")
+  }
+  const stale = !!feed.syncedAt && Date.now() - feed.syncedAt > 20 * 60000
+  return (
+    <div className="it-calendar">
+      {error && (
+        <p role="alert" className="auth-message error">
+          {error}
+        </p>
+      )}
+      <section className="panel calendar-toolbar">
+        <div>
+          <h2>IT team calendar</h2>
+          <p>All times are Malaysia time (UTC+8).</p>
+          <p>
+            {feed.syncedAt
+              ? `Team feed updated ${time(feed.syncedAt)}${
+                  stale ? " — updates may be delayed" : ""
+                }`
+              : "Google sync and shared leave feed are awaiting setup."}
+          </p>
+          <p>
+            Google: {feed.googleStatus || "Not connected"}
+            {feed.googleSyncedAt
+              ? ` · Last success ${time(feed.googleSyncedAt)}`
+              : ""}
+          </p>
+          {feed.windowStart && feed.windowEnd && (
+            <p>
+              Google window: {malaysiaDate(feed.windowStart)} to{" "}
+              {malaysiaDate(feed.windowEnd - 1)}
+            </p>
+          )}
+        </div>
+        <button
+          className="primary-btn"
+          onClick={() => {
+            draftId.current = ""
+            setEditing(null)
+            setCreating(true)
+          }}
+        >
+          Add event
+        </button>
+      </section>
+      <section className="panel calendar-body">
+        <div className="calendar-controls">
+          <button
+            className="secondary-btn"
+            aria-label="Previous month"
+            onClick={() => move(-1)}
+          >
+            ‹
+          </button>
+          <input
+            aria-label="Month"
+            type="month"
+            value={month}
+            onChange={(e) => {
+              if (e.target.value) {
+                setMonth(e.target.value)
+                setDay(e.target.value + "-01")
+              }
+            }}
+          />
+          <button
+            className="secondary-btn"
+            aria-label="Next month"
+            onClick={() => move(1)}
+          >
+            ›
+          </button>
+          <button
+            className="secondary-btn"
+            onClick={() => {
+              const d = malaysiaDate(Date.now())
+              setMonth(d.slice(0, 7))
+              setDay(d)
+            }}
+          >
+            Today
+          </button>
+          <select
+            aria-label="Event source"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            {["All", "Helpdesk", "Google", "Leave"].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Assigned person"
+            value={person}
+            onChange={(e) => setPerson(e.target.value)}
+          >
+            <option value="All">All people</option>
+            {Object.entries(team).map(([id, p]) => (
+              <option key={id} value={id}>
+                {label(p.name)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="calendar-grid">
+          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+            <strong className="calendar-weekday" key={d}>
+              {d}
+            </strong>
+          ))}
+          {monthDays(month).map((d) => {
+            const matches = visible.filter((e) => overlapsDay(e, d))
+            return (
+              <button
+                key={d}
+                className={`calendar-day ${d === day ? "chosen" : ""} ${
+                  d.slice(0, 7) !== month ? "muted" : ""
+                }`}
+                aria-label={`${d}, ${matches.length} events`}
+                aria-pressed={d === day}
+                onClick={() => setDay(d)}
+              >
+                <b>{Number(d.slice(-2))}</b>
+                {matches.slice(0, 2).map((e) => (
+                  <span
+                    className={`calendar-chip source-${e.source}`}
+                    key={e.id}
+                  >
+                    {e.title}
+                  </span>
+                ))}
+                {matches.length > 2 && (
+                  <small>+{matches.length - 2} more</small>
+                )}
+              </button>
+            )
+          })}
+        </div>
+        <h3 className="calendar-agenda-title">Schedule · {day}</h3>
+        {!loaded ? (
+          <p>Loading calendar…</p>
+        ) : !agenda.length ? (
+          <p>No events on this day.</p>
+        ) : (
+          agenda.map((e) => (
+            <button
+              className="calendar-event"
+              key={e.id}
+              onClick={() => setSelected(e)}
+            >
+              <span className={`calendar-chip source-${e.source}`}>
+                {e.source}
+              </span>
+              <strong>{e.title}</strong>
+              <span>
+                {e.allDay ? "All day" : `${time(e.startAt)} – ${time(e.endAt)}`}{" "}
+                · {e.status}
+              </span>
+              <span>
+                {e.location}
+                {e.assigneeId
+                  ? ` · ${label(team[e.assigneeId]?.name || "IT team member")}`
+                  : ""}
+              </span>
+            </button>
+          ))
+        )}
+      </section>
+      {selected && !creating && (
+        <div
+          className="modal-layer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Calendar event"
+        >
+          <section className="panel calendar-dialog">
+            <h2>{selected.title}</h2>
+            <p>
+              {selected.source} · {selected.status} · {selected.category}
+            </p>
+            <p>
+              {selected.allDay ? "All day · " : ""}
+              {time(selected.startAt)} – {time(selected.endAt)}
+            </p>
+            <p>{selected.location}</p>
+            <p className="calendar-notes">{selected.notes}</p>
+            {selected.ticketId &&
+              (tickets.some((t) => t.id === selected.ticketId) ? (
+                <button
+                  className="secondary-btn"
+                  onClick={() => openTicket(selected.ticketId)}
+                >
+                  Open linked ticket
+                </button>
+              ) : (
+                <p>
+                  Linked ticket: {selected.ticketId} (not available to this
+                  account).
+                </p>
+              ))}
+            {selected.source === "Google" && (
+              <p>Manage this event in the MT IT Team Google Calendar.</p>
+            )}
+            {selected.source === "Leave" && (
+              <p>
+                Managed through Leave &amp; Handover. Feed updates approximately
+                every 5 minutes.
+              </p>
+            )}
+            <div className="calendar-actions">
+              {canEditEvent(role, uid, selected) && (
+                <>
+                  <button
+                    className="primary-btn"
+                    onClick={() => {
+                      setEditing(selected)
+                      setCreating(true)
+                    }}
+                  >
+                    Edit event
+                  </button>
+                  <button
+                    className="secondary-btn"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!window.confirm("Delete this Helpdesk event?")) return
+                      setBusy(true)
+                      try {
+                        await write(selected.id, null)
+                        setSelected(null)
+                      } catch (e) {
+                        setError(String(e))
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    Delete
+                  </button>
+                </>
+              )}
+              <button
+                className="secondary-btn"
+                onClick={() => setSelected(null)}
+              >
+                Close
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {creating && (
+        <div
+          className="modal-layer"
+          role="dialog"
+          aria-modal="true"
+          aria-label={editing ? "Edit event" : "Add event"}
+        >
+          <form className="panel calendar-dialog" onSubmit={save}>
+            <h2>{editing ? "Edit event" : "Add event"}</h2>
+            {error && (
+              <p role="alert" className="auth-message error">
+                {error}
+              </p>
+            )}
+            <p>Visible to the IT team. This event is saved in Helpdesk only.</p>
+            <fieldset disabled={busy} className="calendar-form">
+              <label>
+                Title
+                <input
+                  name="title"
+                  required
+                  maxLength={160}
+                  defaultValue={editing?.title}
+                />
+              </label>
+              <label>
+                Category
+                <select
+                  name="category"
+                  defaultValue={editing?.category || "IT task"}
+                >
+                  {["IT task", "Site visit", "Ticket appointment"].map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Starts (Malaysia time)
+                <input
+                  type="datetime-local"
+                  name="start"
+                  required
+                  defaultValue={
+                    editing ? malaysiaInput(editing.startAt) : day + "T09:00"
+                  }
+                />
+              </label>
+              <label>
+                Ends (Malaysia time)
+                <input
+                  type="datetime-local"
+                  name="end"
+                  required
+                  defaultValue={
+                    editing ? malaysiaInput(editing.endAt) : day + "T10:00"
+                  }
+                />
+              </label>
+              <label>
+                Assigned to
+                <select
+                  name="assignee"
+                  defaultValue={editing?.assigneeId || uid}
+                  disabled={role !== "IT Admin"}
+                >
+                  {Object.entries(team).map(([id, p]) => (
+                    <option key={id} value={id}>
+                      {label(p.name)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Status
+                <select
+                  name="status"
+                  defaultValue={editing?.status || "Planned"}
+                >
+                  {["Planned", "In Progress", "Completed", "Cancelled"].map(
+                    (v) => (
+                      <option key={v}>{v}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label>
+                Location
+                <input
+                  name="location"
+                  maxLength={160}
+                  defaultValue={editing?.location}
+                />
+              </label>
+              <label>
+                Linked ticket (optional)
+                <select name="ticket" defaultValue={editing?.ticketId || ""}>
+                  <option value="">No linked ticket</option>
+                  {editing?.ticketId &&
+                    !tickets.some((t) => t.id === editing.ticketId) && (
+                      <option value={editing.ticketId}>
+                        {editing.ticketId}
+                      </option>
+                    )}
+                  {tickets.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.subject} · {t.id.slice(-7)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Notes
+                <textarea
+                  name="notes"
+                  maxLength={2000}
+                  defaultValue={editing?.notes}
+                />
+              </label>
+              <div className="calendar-actions">
+                <button className="primary-btn" type="submit">
+                  {busy ? "Saving…" : "Save event"}
+                </button>
+                <button
+                  className="secondary-btn"
+                  type="button"
+                  onClick={() => {
+                    setCreating(false)
+                    setEditing(null)
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </fieldset>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
