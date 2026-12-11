@@ -309,6 +309,62 @@
           ".validate": "$other === 'ticketId' || $other === 'fromId' || $other === 'toId' || $other === 'by' || $other === 'at' || $other === 'note'"
         }
       }
+    },
+    "calendarFeed": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('status').val() === 'Active' && (root.child('users').child(auth.uid).child('role').val() === 'IT Admin' || root.child('users').child(auth.uid).child('role').val() === 'IT Technician')",
+      ".write": false
+    },
+    "calendarEvents": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('status').val() === 'Active' && (root.child('users').child(auth.uid).child('role').val() === 'IT Admin' || root.child('users').child(auth.uid).child('role').val() === 'IT Technician')",
+      ".indexOn": [
+        "startAt"
+      ],
+      "$event": {
+        ".write": "(auth != null && root.child('users').child(auth.uid).child('status').val() === 'Active' && (root.child('users').child(auth.uid).child('role').val() === 'IT Admin' || root.child('users').child(auth.uid).child('role').val() === 'IT Technician')) && ((root.child('users').child(auth.uid).child('role').val() === 'IT Admin') || ((!data.exists() && newData.child('assigneeId').val() === auth.uid) || (data.child('assigneeId').val() === auth.uid && (!newData.exists() || newData.child('assigneeId').val() === auth.uid))))",
+        ".validate": "newData.hasChildren(['title','startAt','endAt','location','notes','assigneeId','ticketId','status','category','createdBy','createdAt','updatedAt','source']) && newData.child('endAt').val() > newData.child('startAt').val()",
+        "title": {
+          ".validate": "newData.isString() && newData.val().length <= 160 && newData.val().length > 0"
+        },
+        "location": {
+          ".validate": "newData.isString() && newData.val().length <= 160"
+        },
+        "notes": {
+          ".validate": "newData.isString() && newData.val().length <= 2000"
+        },
+        "startAt": {
+          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < 253402300800000"
+        },
+        "endAt": {
+          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < 253402300800000"
+        },
+        "assigneeId": {
+          ".validate": "newData.isString() && root.child('users').child(newData.val()).child('status').val() === 'Active' && (root.child('users').child(newData.val()).child('role').val() === 'IT Admin' || root.child('users').child(newData.val()).child('role').val() === 'IT Technician')"
+        },
+        "createdBy": {
+          ".validate": "newData.isString() && (data.exists() ? newData.val() === data.val() : newData.val() === auth.uid)"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && (data.exists() ? newData.val() === data.val() : newData.val() <= now + 60000 && newData.val() > 0)"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000 && newData.val() > 0"
+        },
+        "source": {
+          ".validate": "newData.val() === 'Helpdesk'"
+        },
+        "status": {
+          ".validate": "newData.val() === 'Planned' || newData.val() === 'In Progress' || newData.val() === 'Completed' || newData.val() === 'Cancelled'"
+        },
+        "category": {
+          ".validate": "newData.val() === 'IT task' || newData.val() === 'Site visit' || newData.val() === 'Ticket appointment'"
+        },
+        "ticketId": {
+          ".validate": "newData.isString() && (newData.val() === '' || (data.exists() && newData.val() === data.val()) || (root.child('tickets').child(newData.val()).exists() && ((root.child('users').child(auth.uid).child('role').val() === 'IT Admin') || root.child('tickets').child(newData.val()).child('technicianId').val() === auth.uid || root.child('tickets').child(newData.val()).child('requesterId').val() === auth.uid)))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

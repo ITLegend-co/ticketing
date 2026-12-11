@@ -1,3 +1,6 @@
+import { CalendarDays } from "lucide-react";
+import ITCalendar from "./ITCalendar";
+import { canUseCalendar } from "./calendar";
 import LeaveHandover from "./LeaveHandover";
 import { canReviewTicket } from "./leave";
 import { useTicketCoverage } from "./use-ticket-coverage";
@@ -120,7 +123,7 @@ export default function App() {
   useDesktopNotifications(user?.uid || "", backup ? "Ticket Backup" : profile?.role || "", !!user && profile?.status === "Active", !ticketsLoading && ticketsReady.current, tickets);
   useUpsReminders(user?.uid || "", profile?.status === "Active", !authLoading && !profileLoading);
   const [loadError, setLoadError] = useState("");
-  const [page, setPage] = useState<"Dashboard" | "Tickets" | "Users" | "Device Monitoring" | "UPS Reminders" | "Leave & Handover">(operatorPortal ? "Dashboard" : "Tickets");
+  const [page, setPage] = useState<"Dashboard" | "Tickets" | "Users" | "Device Monitoring" | "UPS Reminders" | "Leave & Handover" | "IT Calendar">(operatorPortal ? "Dashboard" : "Tickets");
   const [menuOpen, setMenuOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [ticketPhotos, setTicketPhotos] = useState<File[]>([]);
@@ -503,8 +506,8 @@ export default function App() {
     <aside className={`sidebar ${menuOpen ? "mobile-open" : ""}`}>
       <div className="brand"><div className="brand-mark"><Headphones size={21} /></div><div><strong>Mountain Torq</strong><span>IT Helpdesk</span></div><button className="icon-btn close-mobile" onClick={() => setMenuOpen(false)}><X size={19}/></button></div>
       <nav className="sidebar-nav"><p className="nav-heading">Workspace</p>
-        {([... (operatorPortal ? ["Dashboard", "Tickets"] : ["Tickets"]), ...(operatorPortal && profile.role === "IT Admin" ? ["Users", "UPS Reminders", "Leave & Handover"] : []), ...(operatorPortal && canViewMonitoring(profile.role) ? ["Device Monitoring"] : [])] as Array<typeof page>).map((name) => {
-          const Icon = name === "Dashboard" ? LayoutDashboard : name === "Tickets" ? Ticket : name === "Device Monitoring" ? Monitor : name === "UPS Reminders" ? Clock3 : Users;
+        {([... (operatorPortal ? ["Dashboard", "Tickets"] : ["Tickets"]), ...(operatorPortal && profile.role === "IT Admin" ? ["Users", "UPS Reminders", "Leave & Handover"] : []), ...(operatorPortal && canUseCalendar(profile.role) ? ["IT Calendar"] : []), ...(operatorPortal && canViewMonitoring(profile.role) ? ["Device Monitoring"] : [])] as Array<typeof page>).map((name) => {
+          const Icon = name === "IT Calendar" ? CalendarDays : name === "Dashboard" ? LayoutDashboard : name === "Tickets" ? Ticket : name === "Device Monitoring" ? Monitor : name === "UPS Reminders" ? Clock3 : Users;
           return <button key={name} className={`nav-item ${page === name ? "active" : ""}`} onClick={() => { setPage(name); setMenuOpen(false); }}><Icon size={18}/>{!operatorPortal && name === "Tickets" ? "My requests" : name}</button>;
         })}
       </nav>
@@ -518,11 +521,12 @@ export default function App() {
         {offlineProfile && <p className="outbox">Offline draft mode — you can save a new request. Your account and access will be verified before it is sent.</p>}
         <PendingPhotos uid={user.uid} busy={busy || noteBusy} onUploaded={() => { setPhotoRevision(revision => revision + 1); setPhotoWarning(null); }} />
         {window.mtDesktop ? <SavedRequests uid={user.uid} restore={entry => { setRestored(entry); pendingSubmission.current = null; setTicketPhotos(entry.photos.filter(p => !p.sent).map(p => p.file)); setCreateError(""); setCreateOpen(true); }} /> : <Outbox uid={user.uid} />}
-        <div className="page-heading"><div><h1>{page === "Dashboard" ? `Welcome, ${displayName(profile.name)}` : !operatorPortal ? "My requests" : page}</h1><p>{page === "Dashboard" ? "Your helpdesk at a glance." : page === "Tickets" ? operatorPortal ? "Review and manage support requests." : "Submit a request and follow its progress." : page === "Device Monitoring" ? "Computer health and performance across your locations." : page === "UPS Reminders" ? "Schedule staff reminders and review acknowledgments." : page === "Leave & Handover" ? "Arrange backup coverage and transfer open tickets." : "Manage helpdesk accounts."}</p></div>
-          {page !== "Device Monitoring" && page !== "UPS Reminders" && page !== "Leave & Handover" && <button className="primary-btn" onClick={() => { if (page === "Users") { setUserMode("create"); setUserError(""); setUserOpen(true); } else setCreateOpen(true); }}>{page === "Users" ? <UserPlus size={17}/> : <Plus size={17}/>} {page === "Users" ? "Create user" : "Submit request"}</button>}
+        <div className="page-heading"><div><h1>{page === "Dashboard" ? `Welcome, ${displayName(profile.name)}` : !operatorPortal ? "My requests" : page}</h1><p>{page === "Dashboard" ? "Your helpdesk at a glance." : page === "Tickets" ? operatorPortal ? "Review and manage support requests." : "Submit a request and follow its progress." : page === "Device Monitoring" ? "Computer health and performance across your locations." : page === "UPS Reminders" ? "Schedule staff reminders and review acknowledgments." : page === "IT Calendar" ? "Plan IT work, site visits and team coverage." : page === "Leave & Handover" ? "Arrange backup coverage and transfer open tickets." : "Manage helpdesk accounts."}</p></div>
+          {page !== "IT Calendar" && page !== "Device Monitoring" && page !== "UPS Reminders" && page !== "Leave & Handover" && <button className="primary-btn" onClick={() => { if (page === "Users") { setUserMode("create"); setUserError(""); setUserOpen(true); } else setCreateOpen(true); }}>{page === "Users" ? <UserPlus size={17}/> : <Plus size={17}/>} {page === "Users" ? "Create user" : "Submit request"}</button>}
         </div>
         {linkError && <div className="auth-message error workspace-error" role="alert">{linkError}</div>}
         {loadError && <div className="auth-message error workspace-error"><CircleAlert size={17}/>{loadError}</div>}
+        {page === "IT Calendar" && operatorPortal && canUseCalendar(profile.role) && <ITCalendar key={user.uid + profile.role} uid={user.uid} name={profile.name} role={profile.role} users={users} tickets={tickets} openTicket={id=>{const item=tickets.find(t=>t.id===id);if(item){setSelected(item);setPage("Tickets");}}}/>}
         {page === "Leave & Handover" && profile.role === "IT Admin" && <LeaveHandover uid={user.uid} users={users} tickets={tickets}/>}
         {page === "Device Monitoring" && operatorPortal && <DeviceMonitoring role={profile.role}/>}
         {page === "UPS Reminders" && operatorPortal && <Reminders role={profile.role}/>}
