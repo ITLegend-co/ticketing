@@ -18,6 +18,7 @@
     "productName": "Mountain Torq IT Helpdesk",
     "files": [
       "main.cjs",
+      "calendar-reminders.cjs",
       "preload.cjs",
       "icon.png",
       "offline.html",

@@ -91,6 +91,18 @@ public class MainActivity extends Activity {
           runOnUiThread(()->{if(!isDestroyed())reply.postMessage(response.toString());});
         });
       });
+      WebViewCompat.addWebMessageListener(web,"MTCalendar",Collections.singleton("https://itlegend-co.github.io"),(view,event,origin,mainFrame,reply)->{
+        if(!mainFrame || !NavigationPolicy.trusted(view.getUrl()))return;
+        String data=event.getData();if(data==null||data.length()>256000)return;
+        outboxExecutor.execute(()->{try{
+          JSONObject request=new JSONObject(data);CalendarReminderWorker.sync(getApplicationContext(),request);
+          if(request.getJSONArray("notices").length()>0)runOnUiThread(()->{
+            if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED && !getPreferences(0).getBoolean("askedCalendar",false)){
+              getPreferences(0).edit().putBoolean("askedCalendar",true).apply();requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},13);
+            }
+          });
+        }catch(Exception ignored){}});
+      });
       WebViewCompat.addWebMessageListener(web,"MTFile",Collections.singleton("https://itlegend-co.github.io"),(view,messageEvent,origin,mainFrame,reply)->{
         if(!mainFrame || !NavigationPolicy.trusted(view.getUrl()))return;
         try {
@@ -123,8 +135,10 @@ public class MainActivity extends Activity {
         web.evaluateJavascript(script,null);
       } else external(url);
     });
-    if(state==null || web.restoreState(state)==null) web.loadUrl(HOME);
+    if(getIntent().getBooleanExtra("calendar",false)) web.loadUrl(HOME+"?calendar=1");
+    else if(state==null || web.restoreState(state)==null) web.loadUrl(HOME);
   }
+  @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("calendar",false)&&web!=null)web.loadUrl(HOME+"?calendar=1");}
   private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
   private void external(String url){
     if(url==null || !url.startsWith("https://")) {toast("This link cannot be opened in the app.");return;}
