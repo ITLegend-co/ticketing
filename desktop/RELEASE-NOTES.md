@@ -6,3 +6,5 @@ Reliability update
 - Hosted ticket improvements include technician own requests, bounded replies, and recoverable photo uploads. Desktop ticket creation stays online-only.
 
 - Speed samples now allow up to 15 seconds for download and 15 seconds for upload. Small transfers can finish earlier; the hourly frequency and sample sizes are unchanged. Collector version 3 triggers an upgrade prompt for existing installations.
+
+- IT Calendar: assigned-event reminders in the existing ticket popup, with Open calendar, Dismiss and Snooze 5 min. Keep the signed-in app running.

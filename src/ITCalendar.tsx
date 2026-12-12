@@ -1,3 +1,4 @@
+import {reminderSettings, saveReminderSettings} from "./use-calendar-reminders";
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { onValue, push, ref } from "firebase/database"
 import { auth, database, firebaseConfig } from "./firebase"
@@ -48,6 +49,8 @@ export default function ITCalendar({
   tickets: Ticket[]
   openTicket: (id: string) => void
 }) {
+  const [reminders,setReminders] = useState(()=>reminderSettings(uid))
+  function changeReminders(next:typeof reminders) { setReminders(next); saveReminderSettings(uid,next) }
   const draftId = useRef("")
   const [events, setEvents] = useState<CalendarEvent[]>([]),
     [feed, setFeed] = useState<Feed>({}),
@@ -222,6 +225,9 @@ export default function ITCalendar({
         >
           Add event
         </button>
+      </section>
+      <section className="panel calendar-toolbar">
+        <div><h3>Reminders on this device</h3><label><input type="checkbox" checked={reminders.enabled} onChange={e=>changeReminders({...reminders,enabled:e.target.checked})}/> Assigned event reminders</label><p><label>Notify <select value={reminders.minutes} onChange={e=>changeReminders({...reminders,minutes:Number(e.target.value)})}>{[0,5,15,30,60,1440].map(n=><option key={n} value={n}>{n===0?'At start':n===1440?'1 day before':`${n} minutes before`}</option>)}</select></label></p><label><input type="checkbox" checked={reminders.shared} onChange={e=>changeReminders({...reminders,shared:e.target.checked})}/> Include shared Google events</label><p>Timed events only. Keep the app synced. Android schedules local notifications; background changes require reopening the app. Browser/iPhone reminders require the app open.</p></div>
       </section>
       <section className="panel calendar-body">
         <div className="calendar-controls">

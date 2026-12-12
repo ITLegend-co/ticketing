@@ -6,6 +6,10 @@ if (location.origin === 'https://itlegend-co.github.io' && location.pathname.sta
     pending: uid => ipcRenderer.invoke('mt-reminder-pending', uid),
     delivered: (uid, dates) => ipcRenderer.send('mt-reminder-delivered', {uid, dates}),
   });
+  contextBridge.exposeInMainWorld('mtCalendar', {
+    sync: (uid, notices) => ipcRenderer.send('mt-calendar-sync', {uid, notices}),
+    onOpen: callback => { const listener=()=>callback(); ipcRenderer.on('mt-calendar-open',listener); return ()=>ipcRenderer.removeListener('mt-calendar-open',listener); },
+  });
   contextBridge.exposeInMainWorld('mtDesktop', {
     syncAccess: (uid, ticketIds) => ipcRenderer.send('mt-access', { uid, ticketIds }),
     notify: notice => ipcRenderer.send('mt-notify', notice),

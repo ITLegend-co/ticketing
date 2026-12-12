@@ -1,6 +1,6 @@
 const { BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('node:path');
-module.exports = function createPopups(openTicket) {
+module.exports = function createPopups(openTicket, snooze) {
   let window, ready = false;
   const pending = new Map();
   function valid(event) {
@@ -32,15 +32,17 @@ module.exports = function createPopups(openTicket) {
     window.loadFile(path.join(__dirname, 'popup.html')).catch(() => { if (window && !window.isDestroyed()) window.close(); });
   }
   ipcMain.on('mt-popup-action', (event, action, id) => {
-    if (!valid(event) || !['open', 'dismiss'].includes(action) || !pending.has(id)) return;
+    if (!valid(event) || !['open', 'dismiss', 'snooze'].includes(action) || !pending.has(id)) return;
     const notice = pending.get(id);
+    if (action === 'snooze' && notice.kind !== 'calendar') return;
     pending.delete(id);
     publish();
-    if (action === 'open') openTicket(notice.ticketId, notice.owner);
+    if (action === 'open') openTicket(notice.ticketId, notice.owner, notice.kind);
+    if (action === 'snooze' && notice.kind === 'calendar') snooze?.(notice.ticketId, notice.owner);
   });
   return {
     push(notice) { pending.delete(notice.ticketId); pending.set(notice.ticketId, notice); ensureWindow(); publish(); },
-    sync(owner, allowed) { for (const [id, notice] of pending) if (notice.owner !== owner || !allowed.has(id)) pending.delete(id); publish(); },
+    sync(owner, allowed, calendarOwner, calendarIds = new Set()) { for (const [id, notice] of pending) if (notice.kind === "calendar" ? notice.owner !== calendarOwner || !calendarIds.has(id) : notice.owner !== owner || !allowed.has(id)) pending.delete(id); publish(); },
     clear() { pending.clear(); publish(); },
     get window() { return window; },
   };

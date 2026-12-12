@@ -1,3 +1,4 @@
+import { useCalendarReminders } from "./use-calendar-reminders";
 import { CalendarDays } from "lucide-react";
 import ITCalendar from "./ITCalendar";
 import { canUseCalendar } from "./calendar";
@@ -71,6 +72,8 @@ const issueMessage = (error: unknown) => {
 async function logout() {
   if (hasNativeOutbox()) await nativeSession("");
   await signOut(auth);
+  window.mtCalendar?.sync("", []);
+  window.MTCalendar?.postMessage(JSON.stringify({uid:"",notices:[]}));
 }
 
 function LoginScreen() {
@@ -124,6 +127,8 @@ export default function App() {
   useUpsReminders(user?.uid || "", profile?.status === "Active", !authLoading && !profileLoading);
   const [loadError, setLoadError] = useState("");
   const [page, setPage] = useState<"Dashboard" | "Tickets" | "Users" | "Device Monitoring" | "UPS Reminders" | "Leave & Handover" | "IT Calendar">(operatorPortal ? "Dashboard" : "Tickets");
+  const calendarReminder = useCalendarReminders(user?.uid || "", profile?.role || "", profile?.status === "Active", !authLoading && !profileLoading);
+  useEffect(() => window.mtCalendar?.onOpen(() => { if (operatorPortal && canUseCalendar(profile?.role || "")) { setPage("IT Calendar"); setSelected(null); } }), [operatorPortal, profile?.role]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [ticketPhotos, setTicketPhotos] = useState<File[]>([]);
@@ -232,8 +237,8 @@ export default function App() {
     return () => { clearTimeout(timer); stop(); };
   }, [user]);
   useEffect(() => {
-    setPage(operatorPortal ? "Dashboard" : "Tickets");
-  }, [user?.uid, operatorPortal]);
+    setPage(operatorPortal ? (canUseCalendar(profile?.role || "") && new URLSearchParams(window.location.search).has("calendar") ? "IT Calendar" : "Dashboard") : "Tickets");
+  }, [user?.uid, operatorPortal, profile?.role]);
 
   useEffect(() => {
     if (!user || !profile || offlineProfile || profile.status !== "Active") { setTickets([]); setTicketsLoading(false); return; }
@@ -526,6 +531,7 @@ export default function App() {
         </div>
         {linkError && <div className="auth-message error workspace-error" role="alert">{linkError}</div>}
         {loadError && <div className="auth-message error workspace-error"><CircleAlert size={17}/>{loadError}</div>}
+        {calendarReminder.notice && operatorPortal && canUseCalendar(profile.role) && <div className="panel" role="alert"><strong>{calendarReminder.notice.title}</strong><p>{calendarReminder.notice.body}</p><button className="primary-btn" onClick={()=>{setPage("IT Calendar");calendarReminder.dismiss();}}>Open calendar</button> <button className="secondary-btn" onClick={calendarReminder.dismiss}>Dismiss</button></div>}
         {page === "IT Calendar" && operatorPortal && canUseCalendar(profile.role) && <ITCalendar key={user.uid + profile.role} uid={user.uid} name={profile.name} role={profile.role} users={users} tickets={tickets} openTicket={id=>{const item=tickets.find(t=>t.id===id);if(item){setSelected(item);setPage("Tickets");}}}/>}
         {page === "Leave & Handover" && profile.role === "IT Admin" && <LeaveHandover uid={user.uid} users={users} tickets={tickets}/>}
         {page === "Device Monitoring" && operatorPortal && <DeviceMonitoring role={profile.role}/>}

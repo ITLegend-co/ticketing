@@ -15,11 +15,14 @@ const HOME = 'https://itlegend-co.github.io/ticketing/askjaslhrui3893478rehfsj38
 const APP_ID = 'com.mountaintorq.ithelpdesk';
 let reminders, updater;
 let win, tray, quitting = false, allowed = new Set(), account = '', retryTimer;
-const popups = require('./popup.cjs')((id, owner) => {
+let calendarOwner = "";
+const calendar = require("./calendar-reminders.cjs")(notice => { if (calendarOwner && notice.owner === calendarOwner) { popups.push(notice); shell.beep(); } });
+const popups = require('./popup.cjs')((id, owner, kind) => {
+  if (kind === "calendar") { if (calendarOwner === owner && calendar.ids().has(id) && win && !win.isDestroyed()) { show(); win.webContents.send("mt-calendar-open"); } return; }
   if (!quitting && account === owner && allowed.has(id) && win && !win.isDestroyed()) {
     show(); win.webContents.send('mt-ticket', id);
   }
-});
+}, (id, owner) => { if (owner === calendarOwner) calendar.snooze(id); });
 function trusted(url) {
   try { const u = new URL(url); return u.origin === 'https://itlegend-co.github.io' && u.pathname.startsWith('/ticketing/'); } catch { return false; }
 }
@@ -31,6 +34,7 @@ function senderOK(event) {
   } catch { return false; } // A renderer frame can disappear while a queued message is delivered.
 }
 function clearNotices() { popups.clear(); }
+function syncNotices() { popups.sync(account, allowed, calendarOwner, calendar.ids()); }
 function show() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 function load() { if (win && !win.isDestroyed()) win.loadURL(HOME).catch(() => {}); }
 function trayMenu() {
@@ -53,7 +57,7 @@ app.setAppUserModelId(APP_ID);
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', show);
-  app.on('before-quit', () => { quitting = true; updater?.stop(); clearTimeout(retryTimer); clearNotices(); });
+  app.on('before-quit', () => { quitting = true; calendar.stop(); updater?.stop(); clearTimeout(retryTimer); clearNotices(); });
   app.on('window-all-closed', () => {});
   app.whenReady().then(() => {
     diagnostic('Electron ready');
@@ -72,13 +76,13 @@ else {
     win.webContents.on('will-attach-webview', event => event.preventDefault());
     win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     win.webContents.session.setPermissionCheckHandler(() => false);
-    win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) { account = ''; allowed.clear(); clearNotices(); } });
+    win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) { account = ''; allowed.clear(); calendarOwner = ''; calendar.clear(); clearNotices(); } });
     win.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
       if (!mainFrame || code === -3 || quitting) return;
       win.loadFile(path.join(__dirname, 'offline.html')).catch(() => {});
       clearTimeout(retryTimer); retryTimer = setTimeout(load, 15000);
     });
-    win.webContents.on('render-process-gone', () => { if (!quitting) { clearNotices(); retryTimer = setTimeout(load, 3000); } });
+    win.webContents.on('render-process-gone', () => { if (!quitting) { calendarOwner = ''; calendar.clear(); clearNotices(); retryTimer = setTimeout(load, 3000); } });
     reminders = require('./reminders.cjs')({app,senderOK,smoke});
     if (!smoke && process.platform === 'win32') {
       const startupFlag = path.join(app.getPath('userData'), 'ups-startup-configured');
@@ -96,7 +100,14 @@ else {
       if (!senderOK(event) || !data || typeof data.uid !== 'string' || !Array.isArray(data.ticketIds) || data.ticketIds.length > 20000) return;
       if (account !== data.uid) clearNotices();
       account = data.uid; allowed = new Set(data.ticketIds.filter(id => typeof id === 'string' && /^[\w-]{1,120}$/.test(id)));
-      popups.sync(account, allowed);
+      syncNotices();
+    });
+    ipcMain.on('mt-calendar-sync', (event, data) => {
+      if (!senderOK(event) || !data || typeof data.uid !== 'string' || !Array.isArray(data.notices) || data.notices.length > 200) return;
+      if (data.uid !== calendarOwner) { calendar.clear(); calendarOwner = data.uid; }
+      const now = Date.now();
+      const rows = data.uid ? data.notices.filter(r=>r && typeof r.id==='string' && /^[\w-]{1,512}$/.test(r.id) && Number.isFinite(r.at) && Number.isFinite(r.startAt) && r.at<=r.startAt && r.startAt<=now+7*86400000 && r.startAt>=now-600000 && typeof r.title==='string' && typeof r.body==='string').map(r=>({...r,ticketId:'calendar:'+r.id,title:r.title.slice(0,100),body:r.body.slice(0,500)})) : [];
+      calendar.sync(calendarOwner, rows); syncNotices();
     });
     ipcMain.on('mt-notify', (event, notice) => {
       if (!senderOK(event) || !account || !notice || !allowed.has(notice.ticketId)) return;
