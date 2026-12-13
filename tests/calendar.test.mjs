@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 import {
   canUseCalendar,
+  matchesCalendarPerson,
   canEditEvent,
   parseCalendarTime,
   overlapsDay,
@@ -154,3 +155,19 @@ test("two calendars with identical event IDs remain distinct and failures isolat
   assert.equal(next.googleCalendars.it.status,"Connected");
   assert.match(next.googleCalendars.eizzat.status,/failed/);
 });
+
+test("People filter includes the corresponding Google Calendar and assigned events", () => {
+  const entries = [
+    { source: "Google", calendarKey: "it", assigneeId: "" },
+    { source: "Google", calendarKey: "eizzat", assigneeId: "" },
+    { source: "Helpdesk", assigneeId: "admin" },
+    { source: "Helpdesk", assigneeId: "tech" },
+    { source: "Leave", assigneeId: "tech" },
+    { source: "Google", assigneeId: "" },
+  ]
+  const matches = (id, profile) => entries.map(e => matchesCalendarPerson(e,id,profile))
+  assert.deepEqual(matches("All"), [true,true,true,true,true,true])
+  assert.deepEqual(matches("admin",{name:"IT Verification",role:"IT Admin"}), [true,false,true,false,false,true])
+  assert.deepEqual(matches("tech",{name:"MT Eizzat",role:"IT Technician"}), [false,true,false,true,true,false])
+  assert.deepEqual(matches("other",{name:"Other",role:"IT Technician"}), [false,false,false,false,false,false])
+})
