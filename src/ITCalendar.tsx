@@ -6,6 +6,8 @@ import { sendOnline } from "./send-online"
 import { bounded } from "./save-reply"
 import {
   canUseCalendar,
+  canManageHelpdeskCalendar,
+  eventCalendarLabel,
   canEditEvent,
   malaysiaDate,
   malaysiaInput,
@@ -23,6 +25,7 @@ type Feed = {
   syncedAt?: number
   googleStatus?: string
   googleSyncedAt?: number
+  googleCalendars?: Record<string,{status:string; syncedAt:number}>
   windowStart?: number
   windowEnd?: number
 }
@@ -101,10 +104,10 @@ export default function ITCalendar({
   }, [uid, role])
   if (!canUseCalendar(role)) return null
   const team = Object.fromEntries([
-    [uid, { name }],
+    ...(canManageHelpdeskCalendar(role) ? [[uid, {name}] as const] : []),
     ...Object.entries(feed.team || {}),
     ...users
-      .filter((p) => p.status === "Active" && canUseCalendar(p.role))
+      .filter((p) => p.status === "Active" && canManageHelpdeskCalendar(p.role))
       .map((p) => [p.id, { name: p.name }] as const),
   ])
   const all = [
@@ -114,7 +117,7 @@ export default function ITCalendar({
   const visible = all
     .filter(
       (e) =>
-        (filter === "All" || e.source === filter) &&
+        (filter === "All" || eventCalendarLabel(e) === filter) &&
         (person === "All" || e.assigneeId === person),
     )
     .sort((a, b) => a.startAt - b.startAt)
@@ -193,7 +196,7 @@ export default function ITCalendar({
       )}
       <section className="panel calendar-toolbar">
         <div>
-          <h2>IT team calendar</h2>
+          <h2>IT team calendars</h2>
           <p>All times are Malaysia time (UTC+8).</p>
           <p>
             {feed.syncedAt
@@ -203,11 +206,12 @@ export default function ITCalendar({
               : "Google sync and shared leave feed are awaiting setup."}
           </p>
           <p>
-            Google: {feed.googleStatus || "Not connected"}
+            IT Calendar: {feed.googleCalendars?.it?.status || feed.googleStatus || "Not connected"}
             {feed.googleSyncedAt
               ? ` · Last success ${time(feed.googleSyncedAt)}`
               : ""}
           </p>
+          <p>Eizzat Calendar: {feed.googleCalendars?.eizzat?.status || "Not connected"}{feed.googleCalendars?.eizzat?.syncedAt ? ` · Last success ${time(feed.googleCalendars.eizzat.syncedAt)}` : ""}</p>
           {feed.windowStart && feed.windowEnd && (
             <p>
               Google window: {malaysiaDate(feed.windowStart)} to{" "}
@@ -215,7 +219,7 @@ export default function ITCalendar({
             </p>
           )}
         </div>
-        <button
+        {canManageHelpdeskCalendar(role) && <button
           className="primary-btn"
           onClick={() => {
             draftId.current = ""
@@ -223,11 +227,11 @@ export default function ITCalendar({
             setCreating(true)
           }}
         >
-          Add event
-        </button>
+          Add Helpdesk event
+        </button>}
       </section>
       <section className="panel calendar-toolbar">
-        <div><h3>Reminders on this device</h3><label><input type="checkbox" checked={reminders.enabled} onChange={e=>changeReminders({...reminders,enabled:e.target.checked})}/> Assigned event reminders</label><p><label>Notify <select value={reminders.minutes} onChange={e=>changeReminders({...reminders,minutes:Number(e.target.value)})}>{[0,5,15,30,60,1440].map(n=><option key={n} value={n}>{n===0?'At start':n===1440?'1 day before':`${n} minutes before`}</option>)}</select></label></p><label><input type="checkbox" checked={reminders.shared} onChange={e=>changeReminders({...reminders,shared:e.target.checked})}/> Include shared Google events</label><p>Timed events only. Keep the app synced. Android schedules local notifications; background changes require reopening the app. Browser/iPhone reminders require the app open.</p></div>
+        <div><h3>Reminders on this device</h3><label><input type="checkbox" checked={reminders.enabled} onChange={e=>changeReminders({...reminders,enabled:e.target.checked})}/> Calendar reminders</label><p><label>Notify <select value={reminders.minutes} onChange={e=>changeReminders({...reminders,minutes:Number(e.target.value)})}>{[0,5,15,30,60,1440].map(n=><option key={n} value={n}>{n===0?'At start':n===1440?'1 day before':`${n} minutes before`}</option>)}</select></label></p><label><input type="checkbox" checked={reminders.shared} onChange={e=>changeReminders({...reminders,shared:e.target.checked})}/> Include IT Calendar and Eizzat Calendar reminders</label><p>Timed events only. Keep the app synced. Android schedules local notifications; background changes require reopening the app. Browser/iPhone reminders require the app open.</p></div>
       </section>
       <section className="panel calendar-body">
         <div className="calendar-controls">
@@ -271,7 +275,7 @@ export default function ITCalendar({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >
-            {["All", "Helpdesk", "Google", "Leave"].map((s) => (
+            {["All", "IT Calendar", "Eizzat Calendar", "Helpdesk", "Leave"].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -309,10 +313,10 @@ export default function ITCalendar({
                 <b>{Number(d.slice(-2))}</b>
                 {matches.slice(0, 2).map((e) => (
                   <span
-                    className={`calendar-chip source-${e.source}`}
+                    className={`calendar-chip source-${e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}
                     key={e.id}
                   >
-                    {e.title}
+                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : ""}{e.title}
                   </span>
                 ))}
                 {matches.length > 2 && (
@@ -334,8 +338,8 @@ export default function ITCalendar({
               key={e.id}
               onClick={() => setSelected(e)}
             >
-              <span className={`calendar-chip source-${e.source}`}>
-                {e.source}
+              <span className={`calendar-chip source-${e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}>
+                {eventCalendarLabel(e)}
               </span>
               <strong>{e.title}</strong>
               <span>
@@ -362,7 +366,7 @@ export default function ITCalendar({
           <section className="panel calendar-dialog">
             <h2>{selected.title}</h2>
             <p>
-              {selected.source} · {selected.status} · {selected.category}
+              {eventCalendarLabel(selected)} · {selected.status} · {selected.category}
             </p>
             <p>
               {selected.allDay ? "All day · " : ""}
@@ -385,7 +389,7 @@ export default function ITCalendar({
                 </p>
               ))}
             {selected.source === "Google" && (
-              <p>Manage this event in the MT IT Team Google Calendar.</p>
+              <p>Read-only in Helpdesk. {selected.calendarKey === "eizzat" ? "Eizzat manages this calendar in Google Calendar." : "IT Admin manages this calendar in Google Calendar."}</p>
             )}
             {selected.source === "Leave" && (
               <p>
@@ -449,7 +453,7 @@ export default function ITCalendar({
                 {error}
               </p>
             )}
-            <p>Visible to the IT team. This event is saved in Helpdesk only.</p>
+            <p>Visible to IT staff and Management. This event is saved in Helpdesk only.</p>
             <fieldset disabled={busy} className="calendar-form">
               <label>
                 Title

@@ -13,9 +13,13 @@ export type CalendarEvent = {
   createdAt: number
   source: "Helpdesk" | "Google" | "Leave"
   allDay?: boolean
+  calendarKey?: "it" | "eizzat"
 }
-export const canUseCalendar = (role: string) =>
+export const canManageHelpdeskCalendar = (role: string) =>
   role === "IT Admin" || role === "IT Technician"
+export const canUseCalendar = (role: string) =>
+  canManageHelpdeskCalendar(role) || role === "Management"
+export const eventCalendarLabel = (event: Pick<CalendarEvent,"source"|"calendarKey">) => event.source === "Google" ? (event.calendarKey === "eizzat" ? "Eizzat Calendar" : "IT Calendar") : event.source
 export const canEditEvent = (role: string, uid: string, event: CalendarEvent) =>
   event.source === "Helpdesk" &&
   (role === "IT Admin" ||

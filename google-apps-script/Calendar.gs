@@ -9,7 +9,8 @@ function calendarEntry_(event) {
     location:String(event.location || '').slice(0,160), notes:String(event.description || '').slice(0,2000),
     source:'Google', assigneeId:'', ticketId:'', category:'Google event', status:'Planned', createdBy:'', createdAt:0 };
 }
-function googleCalendarSnapshot_(calendarId, startAt, endAt) {
+function googleCalendarSnapshot_(calendarId, startAt, endAt, calendarKey) {
+  calendarKey = calendarKey || "it";
   const events = {}; let token = '', pages = 0;
   do {
     if (++pages > 100) throw new Error('Calendar result too large. Previous snapshot retained.');
@@ -22,7 +23,8 @@ function googleCalendarSnapshot_(calendarId, startAt, endAt) {
       const entry = calendarEntry_(event);
       if (entry) {
         if (typeof event.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(event.id)) throw new Error('Invalid Google event ID.');
-        events['google-' + event.id] = entry;
+        entry.calendarKey = calendarKey;
+        events[(calendarKey === 'eizzat' ? 'eizzat-google-' : 'google-') + event.id] = entry;
       }
     });
     token = response.nextPageToken || '';
@@ -43,24 +45,33 @@ function syncITCalendar() {
       if(!row.enabled || !team[row.adminId] || !team[row.backupId]) return;
       events['leave-'+id]={title:row.adminName+' — leave coverage',startAt:row.startAt,endAt:row.endAt,source:'Leave',assigneeId:row.backupId,ticketId:'',category:'Leave coverage',status:'Planned',location:'',notes:'Backup: '+row.backupName,createdBy:row.createdBy,createdAt:row.createdAt};
     });
-    const calendarId=PropertiesService.getScriptProperties().getProperty('IT_TEAM_CALENDAR_ID');
-    let googleStatus='Not connected',googleSyncedAt=0,windowStart=startAt,windowEnd=endAt;
-    if(calendarId) {
-      try {
-        const google=googleCalendarSnapshot_(calendarId,startAt,endAt);
-        Object.keys(google).forEach(function(id){events[id]=google[id];});
-        googleStatus='Connected';googleSyncedAt=at;
-      } catch(error) {
-        // Never publish a partial snapshot or remove events because a request failed.
-        if(previous.calendarId===calendarId) {
-          Object.keys(previous.events||{}).forEach(function(id){if(previous.events[id].source==='Google')events[id]=previous.events[id];});
-          googleSyncedAt=previous.googleSyncedAt||0;windowStart=previous.windowStart||startAt;windowEnd=previous.windowEnd||endAt;
+    const props=PropertiesService.getScriptProperties();
+    const ids={it:props.getProperty('IT_TEAM_CALENDAR_ID'),eizzat:props.getProperty('EIZZAT_CALENDAR_ID')};
+    const googleCalendars={};
+    ['it','eizzat'].forEach(function(key){
+      const id=ids[key];
+      const prior=previous.googleCalendars && previous.googleCalendars[key] || (key==='it' ? {calendarId:previous.calendarId,syncedAt:previous.googleSyncedAt,windowStart:previous.windowStart,windowEnd:previous.windowEnd} : {});
+      const status={calendarId:id||'',status:'Not connected',syncedAt:0,windowStart:startAt,windowEnd:endAt};
+      if(id){
+        try {
+          if(key==='eizzat' && id===ids.it) throw new Error('Duplicate calendar ID');
+          const google=googleCalendarSnapshot_(id,startAt,endAt,key);
+          Object.keys(google).forEach(function(eventId){events[eventId]=google[eventId];});
+          status.status='Connected'; status.syncedAt=at;
+        } catch(error) {
+          if(prior.calendarId===id && !(key==='eizzat' && id===ids.it)){
+            Object.keys(previous.events||{}).forEach(function(eventId){const e=previous.events[eventId];if(e.source==='Google'&&(e.calendarKey||'it')===key)events[eventId]=e;});
+            status.syncedAt=prior.syncedAt||0;status.windowStart=prior.windowStart||startAt;status.windowEnd=prior.windowEnd||endAt;
+          }
+          status.status='Sync failed — check Google access and Calendar API setup';
         }
-        googleStatus='Sync failed — check Google access and Calendar API setup';
       }
-    }
-    // One atomic replacement removes cancelled, deleted and moved-out-of-window events after a successful complete read.
-    ownerJson_(DATABASE_URL+'/calendarFeed.json',{method:'put',contentType:'application/json',payload:JSON.stringify({team:team,events:events,syncedAt:at,googleStatus:googleStatus,googleSyncedAt:googleSyncedAt,calendarId:calendarId||'',windowStart:windowStart,windowEnd:windowEnd})});
+      googleCalendars[key]=status;
+    });
+    const it=googleCalendars.it;
+    // Keep the existing IT snapshot identity, and isolate the second calendar's failures and IDs.
+    ownerJson_(DATABASE_URL+'/calendarFeed.json',{method:'put',contentType:'application/json',payload:JSON.stringify({team:team,events:events,syncedAt:at,googleCalendars:googleCalendars,googleStatus:it.status,googleSyncedAt:it.syncedAt,calendarId:it.calendarId,windowStart:it.windowStart,windowEnd:it.windowEnd})});
+    console.log("IT Calendar: " + it.status + "; Eizzat Calendar: " + googleCalendars.eizzat.status);
   } finally {lock.releaseLock();}
 }
 function installITCalendarSync() {
