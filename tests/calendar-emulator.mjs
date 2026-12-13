@@ -96,14 +96,14 @@ await expect(
   200,
   "staff create own",
 )
-for (const user of [admin, a, b])
+for (const user of [admin, a, b, management])
   for (const path of ["calendarEvents", "calendarFeed"])
     await expect(
       db("GET", path, undefined, user.token),
       200,
-      "IT reads calendar",
+      "IT and management read calendar",
     )
-for (const user of [employee, management, suspended, { token: null }]) {
+for (const user of [employee, suspended, { token: null }]) {
   for (const path of ["calendarEvents", "calendarFeed", "calendarEvents/one"])
     await expect(db("GET", path, undefined, user.token), 401, "non IT denied")
   await expect(
@@ -117,6 +117,8 @@ for (const user of [employee, management, suspended, { token: null }]) {
     "non IT write denied",
   )
 }
+await expect(db("PATCH", "calendarEvents/one", { title: "Management edit" }, management.token),401,"management cannot edit");
+await expect(db("PUT", "calendarFeed", { events: {} }, management.token),401,"management cannot write feed");
 await expect(
   db("PATCH", "calendarEvents/one", { title: "Updated" }, a.token),
   200,

@@ -9,10 +9,10 @@ import {
   overlapsDay,
   monthDays,
 } from "../src/calendar.ts"
-test("IT-only calendar and assigned event edits", () => {
-  for (const role of ["Employee", "Management", ""])
+test("Staff and management calendar reads; assigned event edits", () => {
+  for (const role of ["Employee", ""])
     assert.equal(canUseCalendar(role), false)
-  for (const role of ["IT Admin", "IT Technician"])
+  for (const role of ["IT Admin", "IT Technician", "Management"])
     assert.equal(canUseCalendar(role), true)
   assert.equal(
     canEditEvent("IT Technician", "a", { source: "Helpdesk", assigneeId: "b" }),
@@ -22,6 +22,7 @@ test("IT-only calendar and assigned event edits", () => {
     canEditEvent("IT Technician", "a", { source: "Helpdesk", assigneeId: "a" }),
     true,
   )
+  assert.equal(canEditEvent("Management", "a", { source: "Helpdesk", assigneeId: "a" }), false)
   assert.equal(canEditEvent("IT Admin", "a", { source: "Google" }), false)
   assert.equal(canEditEvent("IT Admin", "a", { source: "Leave" }), false)
 })
@@ -43,7 +44,7 @@ const code = readFileSync(
   new URL("../google-apps-script/Calendar.gs", import.meta.url),
   "utf8",
 )
-function worker(responses, previous = {}, calendarId = "team") {
+function worker(responses, previous = {}, calendarId = "team", eizzatId = "") {
   let written
   const urls = []
   const ctx = vm.createContext({
@@ -51,7 +52,7 @@ function worker(responses, previous = {}, calendarId = "team") {
     Date,
     Number,
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: () => calendarId }),
+      getScriptProperties: () => ({ getProperty: (key) => key === "EIZZAT_CALENDAR_ID" ? eizzatId : calendarId }),
     },
     LockService: {
       getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }),
@@ -141,3 +142,15 @@ test("all-day dates use Malaysia midnight and an exclusive end", () => {
   assert.equal(e.endAt - e.startAt, 2 * 86400000)
   assert.equal(e.allDay, true)
 })
+
+test("two calendars with identical event IDs remain distinct and failures isolated", () => {
+  const first=worker([{items:[event()]},{items:[event()]}],{},"team","eizzat").run();
+  assert.equal(first.events["google-one"].calendarKey,"it");
+  assert.equal(first.events["eizzat-google-one"].calendarKey,"eizzat");
+  assert.equal(first.googleCalendars.eizzat.status,"Connected");
+  const next=worker([{items:[]},new Error("offline")],first,"team","eizzat").run();
+  assert.ok(!next.events["google-one"]);
+  assert.ok(next.events["eizzat-google-one"]);
+  assert.equal(next.googleCalendars.it.status,"Connected");
+  assert.match(next.googleCalendars.eizzat.status,/failed/);
+});

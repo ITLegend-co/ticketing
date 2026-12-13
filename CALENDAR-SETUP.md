@@ -1,6 +1,6 @@
 # IT Calendar deployment
 
-The IT Calendar is restricted to active IT Admin and IT Technician profiles. Employees and Management cannot read it, including through direct database calls.
+The calendars are visible to active IT Admin, IT Technician and Management profiles. Management is read-only; employees cannot access the calendars.
 
 ## Features
 
@@ -38,3 +38,7 @@ The emulator test uses only demo data. Never point it at production.
 ## Scope
 
 Email/push reminders, two-way Google sync, recurring Helpdesk events, renewal tracking and historical Google events outside the rolling window are not included in this first version. Existing Helpdesk and Google reminder systems are unchanged.
+
+## Two Google calendars
+
+Keep `IT_TEAM_CALENDAR_ID` and add `EIZZAT_CALENDAR_ID` in Apps Script project settings. The script owner needs read access to both calendar IDs. Google Calendar sharing permissions control who can edit: IT Admin only for IT Calendar, Eizzat only for Eizzat Calendar; grant the sync account read-only access to Eizzat Calendar. Do not publish either calendar publicly. The worker stays read-only and refreshes both snapshots independently every five minutes. Helpdesk cannot write to Google Calendar. Publish the updated Realtime Database rules to allow Management read-only access. On the first launch after this update, reminder settings default to enabled for both Google calendars and 15 minutes before; device settings can be changed afterward.
