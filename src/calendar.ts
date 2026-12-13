@@ -48,3 +48,16 @@ export function monthDays(month: string) {
       .slice(0, 10),
   )
 }
+
+export function matchesCalendarPerson(
+  event: Pick<CalendarEvent, "source" | "calendarKey" | "assigneeId">,
+  personId: string,
+  person?: { name: string; role: string },
+) {
+  if (personId === "All") return true
+  if (event.source !== "Google") return event.assigneeId === personId
+  if (!person) return false
+  if (event.calendarKey === "eizzat")
+    return person.role === "IT Technician" && /\beizzat\b/i.test(person.name)
+  return person.role === "IT Admin"
+}
