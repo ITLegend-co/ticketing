@@ -8,6 +8,7 @@ import {
   canUseCalendar,
   canManageHelpdeskCalendar,
   eventCalendarLabel,
+  matchesCalendarPerson,
   canEditEvent,
   malaysiaDate,
   malaysiaInput,
@@ -118,7 +119,7 @@ export default function ITCalendar({
     .filter(
       (e) =>
         (filter === "All" || eventCalendarLabel(e) === filter) &&
-        (person === "All" || e.assigneeId === person),
+        matchesCalendarPerson(e, person, users.find((p) => p.id === person) || (person === uid ? {name, role} : undefined)),
     )
     .sort((a, b) => a.startAt - b.startAt)
   const agenda = visible.filter((e) => overlapsDay(e, day))
@@ -282,7 +283,7 @@ export default function ITCalendar({
           <select
             aria-label="Assigned person"
             value={person}
-            onChange={(e) => setPerson(e.target.value)}
+            onChange={(e) => { setPerson(e.target.value); setFilter("All") }}
           >
             <option value="All">All people</option>
             {Object.entries(team).map(([id, p]) => (
