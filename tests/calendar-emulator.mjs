@@ -207,3 +207,8 @@ await expect(db("PATCH","calendarEvents/leave",{title:"Other"},management.token)
 await expect(db("PATCH","calendarEvents/leave",{startAt:leaveStart+3600000},admin.token),401,"all-day leave must start at midnight")
 await expect(db("PATCH","calendarEvents/leave",{allDay:false,startAt:leaveStart+3600000},admin.token),200,"partial-day leave")
 await expect(db("PUT","calendarEvents/badLeave",{...leave,assigneeId:b.id},a.token),401,"staff cannot record someone else's leave")
+
+
+await expect(db("PATCH","calendarEvents/leave",{backupId:b.id},a.token),200,"staff choose another IT backup");
+await expect(db("PATCH","calendarEvents/leave",{backupId:a.id},a.token),401,"self handover denied");
+await expect(db("PATCH","calendarEvents/leave",{backupId:employee.id},a.token),401,"non IT handover denied");

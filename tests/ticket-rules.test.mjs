@@ -18,7 +18,7 @@ const people = {
   employee: { name: 'Employee', role: 'Employee', status: 'Active', department: 'Operations' },
 };
 const pending = { subject: 'Request', description: 'Description', category: 'Hardware', priority: 'Unreviewed', status: 'Open', location: 'Office', impact: 'Single User', requesterId: 'employee', requester: 'Employee', department: 'Operations', technicianId: '', technician: '', createdAt: 1, updatedAt: 1, reviewedAt: 0, reviewedBy: '' };
-const reviewed = { ...pending, priority: 'High', technicianId: 'tech', technician: 'Technician', reviewedAt: 2, reviewedBy: 'admin' };
+const reviewed = { ...pending, priority: 'High', technicianId: 'tech', technician: 'Technician', reviewedAt: 2, reviewedBy: 'admin', scheduledStart: 100, deadline: 200 };
 const evaluate = (expression, uid, data, next, query = {}) => Function('auth','root','data','newData','query','$uid',`return (${expression});`)(uid ? { uid } : null, new Snapshot({ users: people }), new Snapshot(data), new Snapshot(next), query, uid);
 const write = (uid, old, next) => evaluate(rules.tickets.$ticketId['.write'], uid, old, next);
 const validate = (next) => evaluate(rules.tickets.$ticketId['.validate'], 'admin', pending, next);
@@ -32,6 +32,8 @@ test('employees can submit an unreviewed request but cannot choose priority or a
 test('admin review and assignment passes both write and validation rules', () => {
   assert.equal(write('admin', pending, reviewed), true);
   assert.equal(validate(reviewed), true);
+  assert.equal(validate({...reviewed,scheduledStart:undefined,deadline:undefined}),false);
+  assert.equal(validate({...reviewed,deadline:50}),false);
   assert.equal(validate({ ...reviewed, technicianId: 'employee', technician: 'Employee' }), false);
   assert.equal(validate({ ...reviewed, priority: 'Unreviewed' }), false);
 });
@@ -81,3 +83,4 @@ test('requesters can append an authenticated reply but cannot edit or delete not
   assert.equal(evaluateNote(node['.validate'], 'employee', null, { ...note, text: 'x'.repeat(4001) }), false);
   assert.equal(write('employee', reviewed, { ...reviewed, status: 'Resolved' }), false);
 });
+

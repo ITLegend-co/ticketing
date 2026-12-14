@@ -45,4 +45,9 @@ Keep `IT_TEAM_CALENDAR_ID` and add `EIZZAT_CALENDAR_ID` in Apps Script project s
 
 ### Recording leave
 
-Use **Apply Leave** in Calendar. A full-day range includes the last date; partial-day leave uses Malaysia time. IT personnel can record their own leave; IT Admin can record and edit leave for any active IT person. Management has read-only access. Records appear immediately under Leave, without HR approval or Google sync. Ticket coverage is separate: schedule a backup using Leave & Handover when required. Do not add private medical information to shared notes. Publish the updated database rules before deploying the interface.
+Use **Apply Leave** in Calendar. A full-day range includes the last date; partial-day leave uses Malaysia time. IT personnel can record their own leave; IT Admin can record and edit leave for any active IT person. Management has read-only access. Records appear immediately under Leave, without HR approval or Google sync. Choose a backup in Apply Leave to hand over reviewed, unresolved tickets when leave starts. Leave without a backup remains calendar-only. Do not add private medical information to shared notes. Publish the updated database rules before deploying the interface.
+
+
+### Ticket schedules and automatic handovers
+
+Update Calendar.gs and Notifications.gs in the existing Apps Script project after publishing the rules. The existing five-minute trigger handles automatic handovers and ticket start/deadline calendar entries; no new trigger is needed. Start and deadline are required for new assignments. Existing assigned tickets without dates remain valid. Use Save ticket changes without writing a reply; routine automatic ticket emails still apply. Ticket calendar events contain only ticket numbers and time, and follow the assigned person. The worker skips overlapping/conflicting leaves or unavailable backups, processes up to 50 transfers per run, and does not automatically return tickets when leave ends.

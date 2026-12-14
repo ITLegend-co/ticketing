@@ -73,7 +73,7 @@ function worker(responses, previous = {}, calendarId = "team", eizzatId = "") {
           admin: { name: "Admin", role: "IT Admin", status: "Active" },
           employee: { name: "Other", role: "Employee", status: "Active" },
         }
-      if (url.includes("/ticketCoverage.json")) return {}
+      if (url.includes("/ticketCoverage.json") || url.includes("/calendarEvents.json") || url.includes("/tickets.json")) return {}
       if (url.includes("/calendarFeed.json")) return previous
       const next = responses.shift()
       if (next instanceof Error) throw next
@@ -202,4 +202,34 @@ test("Use the admin account display name without changing the role or other user
   assert.equal(displayName("Eizzat"), "Eizzat")
   assert.equal(canUseCalendar("IT Admin"), true)
   assert.equal(canUseCalendar("MT Adly"), false)
+})
+
+
+test("Automatic handover only during leave, to available active staff, retaining dates and history", () => {
+  const ctx=worker([]).ctx
+  const profiles={admin:{name:"Admin",status:"Active",role:"IT Admin"},staff:{name:"Eizzat",status:"Active",role:"IT Technician"}}
+  const leave={source:"Helpdesk",category:"Annual Leave",status:"Planned",assigneeId:"admin",backupId:"staff",createdBy:"admin",startAt:100,endAt:500}
+  const t={technicianId:"admin",technician:"Admin",status:"Pending",reviewedAt:1,priority:"High",scheduledStart:200,deadline:300,updates:{old:{text:"old"}}}
+  assert.equal(Object.keys(ctx.calendarHandoverPlan_({a:leave},profiles,99)).length,0)
+  assert.equal(ctx.calendarHandoverPlan_({a:leave},profiles,100).admin.id,"a")
+  assert.equal(Object.keys(ctx.calendarHandoverPlan_({a:leave},profiles,500)).length,0)
+  assert.equal(Object.keys(ctx.calendarHandoverPlan_({a:leave,b:{...leave,assigneeId:"staff",backupId:"admin"}},profiles,200)).length,0)
+  const next=ctx.calendarTransferTicket_(t,"a",leave,profiles,200)
+  assert.equal(next.technicianId,"staff")
+  assert.equal(next.deadline,300)
+  assert.equal(next.priority,"High")
+  assert.equal(next.updates.old.text,"old")
+  assert.ok(next.updates["auto-leave-a"])
+  assert.equal(ctx.calendarTransferTicket_({...next,technicianId:"admin"},"a",leave,profiles,201),undefined)
+  assert.equal(ctx.calendarTransferTicket_({...t,status:"Resolved"},"a",leave,profiles,200),undefined)
+  assert.equal(ctx.calendarTransferTicket_({...t,technicianId:"staff"},"a",leave,profiles,200),undefined)
+  assert.equal(ctx.calendarLinkedCoverage_({enabled:true,endAt:400}, "a",leave,profiles,200),undefined)
+  const coverage=ctx.calendarLinkedCoverage_(null,"a",leave,profiles,200)
+  assert.equal(coverage.leaveEventId,"a")
+  assert.equal(coverage.backupId,"staff")
+  const entries=ctx.calendarTicketEvents_({"abc1234567":{...next,subject:"Private request"}},profiles,0,1000)
+  assert.equal(Object.keys(entries).length,2)
+  assert.equal(entries["ticket-abc1234567-deadline"].startAt,300)
+  assert.equal(entries["ticket-abc1234567-deadline"].assigneeId,"staff")
+  assert.ok(!JSON.stringify(entries).includes("Private request"))
 })

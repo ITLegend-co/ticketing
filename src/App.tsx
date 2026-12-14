@@ -1,3 +1,4 @@
+import { malaysiaInput, parseCalendarTime } from "./calendar";
 import { useCalendarReminders } from "./use-calendar-reminders";
 import { CalendarDays } from "lucide-react";
 import ITCalendar from "./ITCalendar";
@@ -46,7 +47,7 @@ type TicketItem = {
   id: string; subject: string; description: string; category: string; priority: Priority; status: Status;
   location: string; impact: string; requesterId: string; requester: string; department: string;
   technicianId: string; technician: string; createdAt: number; updatedAt: number; updatedBy?: string;
-  reviewedAt?: number; reviewedBy?: string;
+  reviewedAt?: number; reviewedBy?: string; scheduledStart?: number; deadline?: number;
   updates?: Record<string, { text: string; author: string; authorId?: string; createdAt: number }>;
 };
 const operatorPortal = isOperatorPath(window.location.pathname);
@@ -390,28 +391,57 @@ export default function App() {
     } catch (error) { setCreateError(issueMessage(error)); }
     finally { setBusy(false); setSubmitProgress(""); ticketSubmitting.current = false; }
   }
+  function ticketChanges() {
+    if (!selectedLive || !profile || !user) return null;
+    const fields: Partial<TicketItem> = {};
+    const canEdit = operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup));
+    if (canEdit) {
+      if (ticketDraft.status !== undefined) fields.status = ticketDraft.status;
+      if (canReviewTicket(profile.role, user.uid, selectedLive, backup) && (ticketDraft.priority !== undefined || ticketDraft.technicianId !== undefined || ticketDraft.scheduledStart !== undefined || ticketDraft.deadline !== undefined)) {
+        const priority = ticketDraft.priority ?? selectedLive.priority;
+        const technician = technicians.find((person) => person.id === (ticketDraft.technicianId ?? selectedLive.technicianId));
+        if (!priorities.includes(priority) || !technician) { notify("Choose a priority and an IT person before saving."); return null; }
+        const start = ticketDraft.scheduledStart ?? selectedLive.scheduledStart;
+        const end = ticketDraft.deadline ?? selectedLive.deadline;
+        const scheduleRequired = !selectedLive.reviewedAt || technician.id !== selectedLive.technicianId || ticketDraft.scheduledStart !== undefined || ticketDraft.deadline !== undefined || !!start || !!end;
+        if (scheduleRequired) {
+          if (!start || !end || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) { notify("Enter the scheduled start and a deadline after the start."); return null; }
+          Object.assign(fields, {scheduledStart:start, deadline:end});
+        }
+        Object.assign(fields, { priority, technicianId: technician.id, technician: technician.name, reviewedAt: Date.now(), reviewedBy: user.uid });
+      }
+      if (!selectedLive.reviewedAt && !fields.reviewedAt && fields.status && fields.status !== "Open") {
+        notify("Choose a priority and an IT person before changing status."); return null;
+      }
+      fields.updatedAt = Date.now();
+      fields.updatedBy = user.uid;
+    }
+    return { fields, canEdit };
+  }
+  async function saveTicketChanges() {
+    if (!selectedLive || !user || !profile || noteSubmitting.current || pendingNote.current || !Object.keys(ticketDraft).length) return;
+    const changes = ticketChanges();
+    if (!changes?.canEdit) return;
+    noteSubmitting.current = true; setNoteBusy(true); setReplyError(""); setReplyProgress("Saving ticket changes…");
+    try {
+      const token = await bounded(user.getIdToken());
+      if (auth.currentUser?.uid !== user.uid) throw new Error("Your account changed. Sign in again.");
+      await sendOnline(`${firebaseConfig.databaseURL}/tickets/${selectedLive.id}.json?auth=${encodeURIComponent(token)}`, changes.fields, navigator.onLine, fetch, "PATCH");
+      setTicketDraft({});
+      wakeTicketNotifications(selectedLive.id);
+      notify("Ticket changes saved. No reply required.");
+    } catch (error) { setReplyError(issueMessage(error)); }
+    finally { noteSubmitting.current = false; setNoteBusy(false); setReplyProgress(""); }
+  }
   async function addNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedLive || !profile || !user || noteSubmitting.current || !(selectedLive.requesterId === user.uid || (operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup))))) return;
     const form = event.currentTarget;
     const value = replyDraft.trim() || (replyPhotos.length ? "Attached screenshot(s)." : "");
     if (!value || value.length > 4000) return;
-    const fields: Partial<TicketItem> = {};
-    const canEdit = operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup));
-    if (canEdit) {
-      if (ticketDraft.status !== undefined) fields.status = ticketDraft.status;
-      if (canReviewTicket(profile.role, user.uid, selectedLive, backup) && (ticketDraft.priority !== undefined || ticketDraft.technicianId !== undefined)) {
-        const priority = ticketDraft.priority ?? selectedLive.priority;
-        const technician = technicians.find((person) => person.id === (ticketDraft.technicianId ?? selectedLive.technicianId));
-        if (!priorities.includes(priority) || !technician) { notify("Choose a priority and an IT person before sending."); return; }
-        Object.assign(fields, { priority, technicianId: technician.id, technician: technician.name, reviewedAt: Date.now(), reviewedBy: user.uid });
-      }
-      if (!selectedLive.reviewedAt && !fields.reviewedAt && fields.status && fields.status !== "Open") {
-        notify("Choose a priority and an IT person before changing status."); return;
-      }
-      fields.updatedAt = Date.now();
-      fields.updatedBy = user.uid;
-    }
+    const changes = ticketChanges();
+    if (!changes) return;
+    const { fields, canEdit } = changes;
     noteSubmitting.current = true; setNoteBusy(true); setReplyError(""); setReplyProgress("Saving reply…");
     try {
       if (!navigator.onLine) throw new Error("No internet connection. Your reply and changes are kept. Retry when connected.");
@@ -592,14 +622,18 @@ export default function App() {
     </div>}
     {profile.mustChangePassword && <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Change temporary password"><div className="modal-backdrop"/><form className="ticket-modal credential-modal password-change" onSubmit={changePassword}><div className="credential-icon"><ShieldCheck size={23}/></div><h2>Choose a new password</h2><p>Your temporary password must be changed before continuing.</p><label>New password<input name="newPassword" type="password" minLength={8} required autoFocus/></label><button className="primary-btn">Update password</button></form></div>}
     {selectedLive && <div className="drawer-layer"><button className="drawer-backdrop" onClick={closeTicket}/><aside className="ticket-drawer"><div className="drawer-head"><span>Ticket #{selectedLive.id.slice(-7)}</span><button className="icon-btn" onClick={closeTicket}><X size={20}/></button></div><div className="drawer-body"><h2>{selectedLive.subject}</h2><p className="ticket-description">{selectedLive.description}</p><div className="detail-grid"><div><span>Requester</span><strong>{displayName(selectedLive.requester)}</strong></div><div><span>Created</span><strong>{displayDate(selectedLive.createdAt)}</strong></div><div><span>Department</span><strong>{selectedLive.department}</strong></div><div><span>Location</span><strong>{selectedLive.location}</strong></div><div><span>Category</span><strong>{selectedLive.category}</strong></div><div><span>Priority</span><strong>{selectedLive.reviewedAt ? selectedLive.priority : "Awaiting review"}</strong></div><div><span>Business impact</span><strong>{selectedLive.impact}</strong></div></div>
+      {selectedLive.scheduledStart && selectedLive.deadline ? <div className="request-review-info">Scheduled start: {new Date(selectedLive.scheduledStart).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})} · Deadline: {new Date(selectedLive.deadline).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})}{selectedLive.status!=="Resolved" && selectedLive.deadline<Date.now() && <strong> · Overdue</strong>}</div> : null}
       <div className="request-review-info">{selectedLive.reviewedAt ? `Reviewed · ${selectedLive.priority} priority · Assigned to ${displayName(selectedLive.technician)}` : "Awaiting IT Admin review. Priority and assignment have not been set."}</div>
       {operatorPortal && canReviewTicket(profile.role, user.uid, selectedLive, backup) && <div className="admin-review-form">
         <h3>{selectedLive.reviewedAt ? "Update priority and assignment" : "Review request"}</h3>
         <label>1. Determine priority<select name="reviewPriority" disabled={noteBusy} value={ticketDraft.priority ?? (selectedLive.reviewedAt ? selectedLive.priority : "")} onChange={(e) => setTicketDraft((draft) => ({ ...draft, priority: e.target.value as Priority }))}><option value="" disabled>Select priority</option>{priorities.map((priority) => <option key={priority}>{priority}</option>)}</select></label>
         <label>2. Assign IT person<select name="technician" disabled={noteBusy} value={ticketDraft.technicianId ?? selectedLive.technicianId ?? ""} onChange={(e) => setTicketDraft((draft) => ({ ...draft, technicianId: e.target.value }))}><option value="" disabled>Select IT person</option>{technicians.map((person) => <option key={person.id} value={person.id}>{displayName(person.name)}{person.id === user.uid ? " (myself)" : ""}</option>)}</select></label>
+        <label>3. Scheduled start (Malaysia time)<input type="datetime-local" disabled={noteBusy} value={(ticketDraft.scheduledStart ?? selectedLive.scheduledStart) ? malaysiaInput((ticketDraft.scheduledStart ?? selectedLive.scheduledStart)!) : ""} onChange={e=>setTicketDraft(d=>({...d,scheduledStart:parseCalendarTime(e.target.value)||0}))}/></label>
+        <label>4. Deadline (Malaysia time)<input type="datetime-local" disabled={noteBusy} value={(ticketDraft.deadline ?? selectedLive.deadline) ? malaysiaInput((ticketDraft.deadline ?? selectedLive.deadline)!) : ""} onChange={e=>setTicketDraft(d=>({...d,deadline:parseCalendarTime(e.target.value)||0}))}/></label>
       </div>}
       <div className="ticket-controls"><label>Status<select value={ticketDraft.status ?? selectedLive.status} disabled={noteBusy || !operatorPortal || !(canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup))} onChange={(e) => setTicketDraft((draft) => ({ ...draft, status: e.target.value as Status }))}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label></div>
-      {operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)) && <p className="request-review-info" role="status">{Object.keys(ticketDraft).length ? "Unsent changes. " : ""}Status, priority, and assignment are saved and included in the email when you click Send reply.</p>}
+      {operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)) && <p className="request-review-info" role="status">{Object.keys(ticketDraft).length ? "Unsaved changes. " : ""}Save ticket changes without writing a reply. Standard ticket notifications still apply.</p>}
+      {operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)) && <button type="button" className="primary-btn" disabled={noteBusy || !!pendingNote.current || !Object.keys(ticketDraft).length} onClick={saveTicketChanges}>{noteBusy && replyProgress==="Saving ticket changes…" ? "Saving…" : "Save ticket changes"}</button>}
       {photoWarning?.id === selectedLive.id && <div className="auth-message error attachment-warning" role="alert">{photoWarning.message}</div>}
       <DriveAttachments key={`${selectedLive.id}-${photoRevision}`} ticketId={selectedLive.id} canUpload={selectedLive.requesterId === user.uid || profile.role === "IT Admin" || (operatorPortal && (canUpdateTicket(profile.role, user.uid, selectedLive) || canReviewTicket(profile.role, user.uid, selectedLive, backup)))}/>
       <h3>Updates</h3>{Object.entries(selectedLive.updates || {}).sort((a,b) => a[1].createdAt - b[1].createdAt).map(([id, note]) => <div className="ticket-note" key={id}><p>{note.text}</p><small>{displayName(note.author)} · {displayDate(note.createdAt)}</small></div>)}{!selectedLive.updates && <p className="muted-cell">No updates yet.</p>}
@@ -616,6 +650,7 @@ export default function App() {
     {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}
   </div>;
 }
+
 
 
 

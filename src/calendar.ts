@@ -11,7 +11,8 @@ export type CalendarEvent = {
   category: string
   createdBy: string
   createdAt: number
-  source: "Helpdesk" | "Google" | "Leave"
+  source: "Helpdesk" | "Google" | "Leave" | "Ticket"
+  backupId?: string
   allDay?: boolean
   calendarKey?: "it" | "eizzat"
 }
@@ -69,3 +70,4 @@ export function matchesCalendarPerson(
     return person.role === "IT Technician" && /\beizzat\b/i.test(person.name)
   return person.role === "IT Admin"
 }
+

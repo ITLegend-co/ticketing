@@ -15,7 +15,7 @@ const ticket={subject:'Test',description:'Test',category:'Other',location:'Offic
 const assigned={...ticket,technicianId:admin.id,technician:admin.name,priority:'Medium',reviewedAt:at,reviewedBy:admin.id};
 await expect(db('PUT','',{users,tickets:{new:ticket,assigned}},null,true),200,'seed');
 const query='&orderBy=%22technicianId%22&equalTo=%22%22';
-const review={technicianId:backup.id,technician:backup.name,priority:'Medium',reviewedAt:at,reviewedBy:backup.id};
+const review={technicianId:backup.id,technician:backup.name,priority:'Medium',reviewedAt:at,reviewedBy:backup.id,scheduledStart:at+1000,deadline:at+3600000};
 await expect(db('GET','tickets',undefined,backup.token,false,query),401,'no coverage');
 await expect(db('PATCH','tickets/new',review,backup.token),401,'no review right');
 const coverage={adminId:admin.id,adminName:admin.name,backupId:backup.id,backupName:backup.name,startAt:at-1000,endAt:at+3600000,enabled:true,createdBy:admin.id,createdAt:at};
@@ -39,9 +39,11 @@ await db('PUT','ticketCoverage/'+backup.id,coverage,null,true);
 await db('PATCH','users/'+admin.id,{status:'Suspended'},null,true);
 await expect(db('PATCH','tickets/new',review,backup.token),401,'suspended delegator');
 await db('PATCH','users/'+admin.id,{status:'Active'},null,true);
+await expect(db('PATCH','tickets/new',{...review,scheduledStart:null,deadline:null},backup.token),401,'schedule required on new assignment');
 await expect(db('PATCH','tickets/new',review,backup.token),200,'backup review');
 await db('PATCH','ticketCoverage/'+backup.id,{enabled:false},null,true);
 await expect(db('PATCH','tickets/new',{status:'Pending'},backup.token),200,'assigned work survives expiry');
+await expect(db('PATCH','tickets/new',{deadline:at+7200000},backup.token),401,'ordinary assignee cannot change deadline');
 await expect(db('PATCH','tickets/new',{...review,priority:'High'},backup.token),401,'review privilege expires');
 const patch=handoverPatch([{...assigned,id:'assigned'}],other,admin,'Please follow up',()=> 'handover1');
 await expect(db('PATCH','',patch,backup.token),401,'admin handover only');
@@ -49,3 +51,12 @@ await expect(db('PATCH','',{...patch,'ticketHandovers/handover1':{...patch['tick
 await expect(db('PATCH','',patch,admin.token),200,'atomic handover');
 await expect(db('PATCH','ticketHandovers/handover1',{note:'changed'},admin.token),401,'immutable audit');
 console.log('Leave emulator passed: scoped backup access, expiry, revocation, assignment retention and atomic audited handover.');
+
+
+const linked={...coverage,leaveEventId:"linked"};
+const leave={title:"Annual Leave",category:"Annual Leave",source:"Helpdesk",status:"Planned",assigneeId:admin.id,backupId:backup.id,createdBy:admin.id,createdAt:at,updatedAt:at,startAt:coverage.startAt,endAt:coverage.endAt,allDay:false,location:"",notes:"",ticketId:""};
+await expect(db('PUT','calendarEvents/linked',leave,admin.token),200,'linked leave');
+await expect(db('PUT','ticketCoverage/'+backup.id,linked,null,true),200,'worker linked coverage');
+await expect(db('GET','tickets',undefined,backup.token,false,query),200,'linked queue access');
+await expect(db('DELETE','calendarEvents/linked',undefined,admin.token),200,'cancel leave');
+await expect(db('GET','tickets',undefined,backup.token,false,query),401,'linked access revoked immediately');
