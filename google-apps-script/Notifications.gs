@@ -42,7 +42,7 @@ function mailSnapshot_(tickets) {
     result[id] = {
       subject: ticket.subject || '', requesterId: ticket.requesterId, requester: ticket.requester || '',
       technicianId: ticket.technicianId || '', technician: ticket.technician || '', priority: ticket.priority,
-      status: ticket.status, reviewedAt: ticket.reviewedAt || 0,
+      status: ticket.status, reviewedAt: ticket.reviewedAt || 0, scheduledStart:ticket.scheduledStart||0, deadline:ticket.deadline||0,
       updates: Object.assign({}, ticket.updates || {}),
     };
   });
@@ -59,6 +59,7 @@ function mailChanges_(previous, current) {
       if (now.technicianId !== old.technicianId || now.priority !== old.priority || !!now.reviewedAt !== !!old.reviewedAt) {
         changes.push('Priority: ' + now.priority + '. Assigned to: ' + (now.technician || 'Unassigned') + '.');
       }
+      if ((now.scheduledStart||0)!==(old.scheduledStart||0)||(now.deadline||0)!==(old.deadline||0)) changes.push('Ticket schedule updated.');
       if (now.status !== old.status) changes.push('Status changed from ' + old.status + ' to ' + now.status + '.');
     }
     Object.keys(now.updates).forEach(function(noteId) {
@@ -75,9 +76,11 @@ function mailChanges_(previous, current) {
   return events;
 }
 
-function activeBackups_(coverage, profiles, at) {
+function activeBackups_(coverage, profiles, at, leaves) {
   return Object.keys(coverage || {}).filter(function(uid) {
     const row = coverage[uid], person = profiles[uid], admin = profiles[row.adminId];
+    const leave=row.leaveEventId && leaves && leaves[row.leaveEventId];
+    if(row.leaveEventId && (!leave||leave.status!=='Planned'||['Annual Leave','Medical Leave','Emergency Leave','Off Day','Other Leave'].indexOf(leave.category)===-1||leave.assigneeId!==row.adminId||leave.backupId!==uid||leave.startAt!==row.startAt||leave.endAt!==row.endAt))return false;
     return row.enabled === true && row.backupId === uid && row.startAt <= at && at < row.endAt
       && person && person.status === 'Active' && person.role === 'IT Technician'
       && admin && admin.status === 'Active' && admin.role === 'IT Admin';
@@ -109,6 +112,7 @@ function mailBody_(event, recipient) {
     + '\nRequester: ' + ticket.requester + '\nStatus: ' + ticket.status
     + '\nPriority: ' + (ticket.reviewedAt ? ticket.priority : 'Awaiting review')
     + '\nAssigned to: ' + (ticket.technician || 'Unassigned')
+    + (ticket.scheduledStart && ticket.deadline ? '\nScheduled start (Malaysia time): ' + Utilities.formatDate(new Date(ticket.scheduledStart),'Asia/Kuala_Lumpur','dd/MM/yyyy HH:mm') + '\nDeadline (Malaysia time): ' + Utilities.formatDate(new Date(ticket.deadline),'Asia/Kuala_Lumpur','dd/MM/yyyy HH:mm') : '')
     + '\n\n' + event.text + (event.kind === 'Ticket deleted' ? '\n\nThe deleted ticket can no longer be opened.'
       : '\n\nOpen ticket and reply on the website:\n' + mailTicketLink_(event, recipient)
         + '\n\nSign in with your registered helpdesk account. Replies to this email are not added to the ticket.')
@@ -163,7 +167,8 @@ function pollTicketNotifications() {
     const saved = loadMailState_(), state = saved.state;
     const profiles = ownerJson_(DATABASE_URL + '/users.json') || {};
     const coverage = ownerJson_(DATABASE_URL + '/ticketCoverage.json') || {};
-    const backups = activeBackups_(coverage, profiles, Date.now());
+    const leaves = Object.values(coverage).some(function(row){return row.leaveEventId;}) ? ownerJson_(DATABASE_URL + "/calendarEvents.json") || {} : {};
+    const backups = activeBackups_(coverage, profiles, Date.now(),leaves);
     const current = mailSnapshot_(ownerJson_(DATABASE_URL + '/tickets.json') || {});
     const events = mailChanges_(state.tickets, current);
     state.queue = state.queue.concat(events);
@@ -251,4 +256,5 @@ function retryFailedNotifications() {
     saved.state.failed = []; writeMailState_(saved.file, saved.state);
   } finally { lock.releaseLock(); }
 }
+
 

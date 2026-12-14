@@ -1,4 +1,4 @@
-export type TicketCoverage = { adminId: string; adminName: string; backupId: string; backupName: string; startAt: number; endAt: number; enabled: boolean; createdBy: string; createdAt: number };
+export type TicketCoverage = { adminId: string; adminName: string; backupId: string; backupName: string; startAt: number; endAt: number; enabled: boolean; createdBy: string; createdAt: number; leaveEventId?: string };
 export function coverageActive(coverage: TicketCoverage | null | undefined, now = Date.now()) {
   return !!coverage && coverage.enabled && Number.isFinite(coverage.startAt) && Number.isFinite(coverage.endAt) && coverage.startAt <= now && now < coverage.endAt;
 }
@@ -26,3 +26,4 @@ export function handoverPatch(tickets: { id: string; technicianId: string; techn
   }
   return patch;
 }
+

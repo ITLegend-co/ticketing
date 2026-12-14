@@ -21,4 +21,5 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build
-      - run: npx --yes firebase-tools emulators:exec --project demo-mtmonitor --config firebase.monitoring-tests.json --only auth,database "node tests/calendar-emulator.mjs"
+      - run: npx --yes firebase-tools emulators:exec --project demo-mtmonitor --config firebase.monitoring-tests.json --only auth,database "node tests/calendar-emulator.mjs && node tests/leave-emulator.mjs && node tests/monitoring-emulator.mjs"
+

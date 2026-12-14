@@ -26,3 +26,10 @@ Two code-confirmed photo-panel issues remain unchanged pending approval:
 - Direct “Add photos” clears the selected input and does not use the retained-file/stable-upload-ID retry path used by ticket/reply submission. A failed upload cannot be retried from that selection; an uncertain upload can be duplicated if manually selected again.
 
 These findings are a targeted source/deployment review, not a guarantee that all production devices, email delivery or third-party settings are fault-free.
+
+
+## Calendar-linked automatic handovers
+
+Apply Leave in Calendar and optionally select an active IT backup. The existing five-minute calendar trigger transfers reviewed unresolved tickets to the backup during the recorded leave, retaining their priority and dates, and writes a ticket-history note. Tickets stay assigned to the backup after leave. For an administrator on leave, an IT technician backup also receives temporary unassigned queue/review access; a staff leave does not elevate permissions. Edit or cancel the calendar leave to change linked coverage. Manual Leave & Handover coverage remains separate. Overlapping leave or a backup who is also on leave is skipped; resolve conflicting records before leave starts.
+
+Publish the rules first, then save the updated Calendar.gs and Notifications.gs in the existing Apps Script project. Do not reset trigger or mail state.

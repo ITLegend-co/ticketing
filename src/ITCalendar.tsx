@@ -26,7 +26,7 @@ type Person = { id: string; name: string; role: string; status: string }
 type Ticket = { id: string; subject: string }
 type Feed = {
   events?: Record<string, Omit<CalendarEvent, "id">>
-  team?: Record<string, { name: string }>
+  team?: Record<string, { name: string; role?: string }>
   syncedAt?: number
   googleStatus?: string
   googleSyncedAt?: number
@@ -111,14 +111,14 @@ export default function ITCalendar({
   }, [uid, role])
   if (!canUseCalendar(role)) return null
   const team = Object.fromEntries([
-    ...(canManageHelpdeskCalendar(role) ? [[uid, {name}] as const] : []),
+    ...(canManageHelpdeskCalendar(role) ? [[uid, {name,role}] as const] : []),
     ...Object.entries(feed.team || {}),
     ...users
       .filter((p) => p.status === "Active" && canManageHelpdeskCalendar(p.role))
-      .map((p) => [p.id, { name: p.name }] as const),
+      .map((p) => [p.id, { name: p.name,role:p.role }] as const),
   ])
   const selectedProfile = users.find(p => p.id === person) || (person === uid ? {name, role} : undefined)
-    || (team[person] ? {name:team[person].name, role:displayName(team[person].name) === "MT Adly" ? "IT Admin" : "IT Technician"} : undefined)
+    || (team[person] ? {name:team[person].name, role:team[person].role || (displayName(team[person].name) === "MT Adly" ? "IT Admin" : "IT Technician")} : undefined)
   const all = [
     ...events,
     ...Object.entries(feed.events || {}).map(([id, v]) => ({ ...v, id })),
@@ -160,6 +160,8 @@ export default function ITCalendar({
         throw Error("End time must be after start time.")
       const category = String(data.get("category"))
       const assigneeId = role === "IT Admin" ? String(data.get("assignee")) : uid
+      const backupId = leaveMode ? String(data.get("backup") || "") : ""
+      if (backupId && (backupId === assigneeId || !team[backupId])) throw Error("Choose a different active IT person for handover.")
       const title = leaveMode ? category : String(data.get("title")).trim()
       if (!title) throw Error("Enter an event title.")
       const id =
@@ -175,7 +177,7 @@ export default function ITCalendar({
         ticketId: leaveMode ? "" : String(data.get("ticket") || ""),
         status: leaveMode ? "Planned" : String(data.get("status")),
         category,
-        ...(leaveMode ? {allDay: allDayLeave} : {}),
+        ...(leaveMode ? {allDay: allDayLeave, ...(backupId ? {backupId} : {})} : {}),
         createdBy: editing?.createdBy || uid,
         createdAt: editing?.createdAt || Date.now(),
         updatedAt: Date.now(),
@@ -300,7 +302,7 @@ export default function ITCalendar({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >
-            {["All", "IT Calendar", "Eizzat Calendar", "Helpdesk", "Leave"].map((s) => (
+            {["All", "IT Calendar", "Eizzat Calendar", "Helpdesk", "Leave", "Ticket"].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -397,7 +399,7 @@ export default function ITCalendar({
               {selected.allDay ? "All day · " : ""}
               {selected.allDay ? `${malaysiaDate(selected.startAt)} – ${malaysiaDate(selected.endAt - 1)}` : `${time(selected.startAt)} – ${time(selected.endAt)}`}
             </p>
-            {isRecordedLeave(selected) && <p>On leave: {displayName(team[selected.assigneeId]?.name || "IT team member")}</p>}
+            {isRecordedLeave(selected) && <><p>On leave: {displayName(team[selected.assigneeId]?.name || "IT team member")}</p><p>Handover: {selected.backupId ? displayName(team[selected.backupId]?.name || "IT team member") : "Not scheduled"}</p></>}
             <p>{selected.location}</p>
             <p className="calendar-notes">{coverageNotes(selected)}</p>
             {selected.ticketId &&
@@ -481,7 +483,7 @@ export default function ITCalendar({
                 {error}
               </p>
             )}
-            <p>{leaveMode ? "Recorded immediately for IT scheduling only; official HR approval is separate. For temporary ticket coverage, use Leave & Handover. Visible to IT staff and Management." : "Visible to IT staff and Management. This event is saved in Helpdesk only."}</p>
+            <p>{leaveMode ? "Recorded immediately for IT scheduling only; official HR approval is separate. Choose a backup to hand over unresolved tickets at the start of leave (within about five minutes); they stay with the backup. Visible to IT staff and Management." : "Visible to IT staff and Management. This event is saved in Helpdesk only."}</p>
             <fieldset disabled={busy} className="calendar-form">
               {!leaveMode && <label>
                 Title
@@ -542,6 +544,7 @@ export default function ITCalendar({
                   ))}
                 </select>
               </label>
+              {leaveMode && <label>Hand over tickets to<select name="backup" defaultValue={editing?.backupId || ""}><option value="">No automatic handover</option>{Object.entries(team).map(([id,p]) => <option key={id} value={id}>{displayName(p.name)}</option>)}</select></label>}
               {!leaveMode && <>
               <label>
                 Status
@@ -612,3 +615,4 @@ export default function ITCalendar({
     </div>
   )
 }
+
