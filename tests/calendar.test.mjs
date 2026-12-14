@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { displayName } from "../src/display-name.ts"
 import { test } from "node:test"
 import { readFileSync } from "node:fs"
 import vm from "node:vm"
@@ -192,4 +193,13 @@ test("Recorded leave is filterable, editable under existing ownership, and uses 
   assert.equal(overlapsDay(full,"2026-12-16"),false)
   const partial = leaveTimes("2026-12-14T09:00","2026-12-14T12:00",false)
   assert.equal(partial.endAt-partial.startAt,3*3600000)
+})
+
+test("Use the admin account display name without changing the role or other users", () => {
+  assert.equal(displayName("IT Verification"), "MT Adly")
+  assert.equal(displayName("IT Admin"), "MT Adly")
+  assert.equal(displayName("MT Adly"), "MT Adly")
+  assert.equal(displayName("Eizzat"), "Eizzat")
+  assert.equal(canUseCalendar("IT Admin"), true)
+  assert.equal(canUseCalendar("MT Adly"), false)
 })
