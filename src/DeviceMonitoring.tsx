@@ -1,3 +1,4 @@
+import { displayName } from "./display-name";
 import { useEffect, useState, type FormEvent } from "react";
 import { deleteApp, initializeApp } from "firebase/app";
 import { createUserWithEmailAndPassword, deleteUser, initializeAuth, inMemoryPersistence } from "firebase/auth";
@@ -42,7 +43,7 @@ export default function DeviceMonitoring({ role }: { role: string }) {
     }, () => { setDirectoryLoading(false); setDirectoryError("Could not load User Directory. Check your connection and IT Admin access, then reload."); });
   }, [role]);
   const activePeople = Object.entries(directory).filter(([, person]) => person.status === "Active").sort((a,b)=>a[1].name.localeCompare(b[1].name));
-  const matchingPeople = activePeople.filter(([id, person]) => id === personId || [person.name,person.email,person.department].join(" ").toLowerCase().includes(personSearch.toLowerCase()));
+  const matchingPeople = activePeople.filter(([id, person]) => id === personId || [displayName(person.name),person.name,person.email,person.department].join(" ").toLowerCase().includes(personSearch.toLowerCase()));
   const assignedPerson = directory[personId]?.status === "Active" ? directory[personId] : undefined;
   const canView = canViewMonitoring(role);
   useEffect(() => {
@@ -144,7 +145,7 @@ export default function DeviceMonitoring({ role }: { role: string }) {
         <label>Find a user<input type="search" value={personSearch} disabled={busy || directoryLoading} onChange={e=>setPersonSearch(e.target.value)} placeholder="Name, email or department"/></label>
         <label>User from directory<select name="userId" required value={personId} disabled={busy || directoryLoading || !!directoryError} onChange={e=>{setPersonId(e.target.value);setConfig(null);setError("");}}>
           <option value="">{directoryLoading ? "Loading users…" : "Select a user"}</option>
-          {matchingPeople.map(([id,person])=><option key={id} value={id}>{person.name} — {person.department} — {person.email}</option>)}
+          {matchingPeople.map(([id,person])=><option key={id} value={id}>{displayName(person.name)} — {person.department} — {person.email}</option>)}
         </select></label>
         <label><input name="speed" type="checkbox" disabled={busy}/> Enable hourly transfer samples</label>
         <button className="primary-btn" disabled={busy || directoryLoading || !!directoryError || !assignedPerson}>{busy ? "Enrolling…" : "Create device & download setup file"}</button>
