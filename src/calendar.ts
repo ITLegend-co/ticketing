@@ -19,7 +19,15 @@ export const canManageHelpdeskCalendar = (role: string) =>
   role === "IT Admin" || role === "IT Technician"
 export const canUseCalendar = (role: string) =>
   canManageHelpdeskCalendar(role) || role === "Management"
-export const eventCalendarLabel = (event: Pick<CalendarEvent,"source"|"calendarKey">) => event.source === "Google" ? (event.calendarKey === "eizzat" ? "Eizzat Calendar" : "IT Calendar") : event.source
+export const leaveTypes = ["Annual Leave", "Medical Leave", "Emergency Leave", "Off Day", "Other Leave"] as const
+export const isRecordedLeave = (event: Pick<CalendarEvent,"source"> & {category?:string}) =>
+  event.source === "Helpdesk" && leaveTypes.some(type => type === event.category)
+export const eventCalendarLabel = (event: Pick<CalendarEvent,"source"|"calendarKey"> & {category?:string}) => event.source === "Google" ? (event.calendarKey === "eizzat" ? "Eizzat Calendar" : "IT Calendar") : isRecordedLeave(event) ? "Leave" : event.source
+export function leaveTimes(start: string, end: string, allDay: boolean) {
+  const startAt = parseCalendarTime(allDay ? start + "T00:00" : start)
+  const endAt = parseCalendarTime(allDay ? end + "T00:00" : end) + (allDay ? 86400000 : 0)
+  return {startAt, endAt}
+}
 export const canEditEvent = (role: string, uid: string, event: CalendarEvent) =>
   event.source === "Helpdesk" &&
   (role === "IT Admin" ||
