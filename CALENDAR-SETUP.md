@@ -42,3 +42,7 @@ Email/push reminders, two-way Google sync, recurring Helpdesk events, renewal tr
 ## Two Google calendars
 
 Keep `IT_TEAM_CALENDAR_ID` and add `EIZZAT_CALENDAR_ID` in Apps Script project settings. The script owner needs read access to both calendar IDs. Google Calendar sharing permissions control who can edit: IT Admin only for IT Calendar, Eizzat only for Eizzat Calendar; grant the sync account read-only access to Eizzat Calendar. Do not publish either calendar publicly. The worker stays read-only and refreshes both snapshots independently every five minutes. Helpdesk cannot write to Google Calendar. Publish the updated Realtime Database rules to allow Management read-only access. On the first launch after this update, reminder settings default to enabled for both Google calendars and 15 minutes before; device settings can be changed afterward.
+
+### Recording leave
+
+Use **Apply Leave** in Calendar. A full-day range includes the last date; partial-day leave uses Malaysia time. IT personnel can record their own leave; IT Admin can record and edit leave for any active IT person. Management has read-only access. Records appear immediately under Leave, without HR approval or Google sync. Ticket coverage is separate: schedule a backup using Leave & Handover when required. Do not add private medical information to shared notes. Publish the updated database rules before deploying the interface.

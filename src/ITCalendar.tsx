@@ -8,6 +8,9 @@ import {
   canUseCalendar,
   canManageHelpdeskCalendar,
   eventCalendarLabel,
+  leaveTypes,
+  isRecordedLeave,
+  leaveTimes,
   matchesCalendarPerson,
   canEditEvent,
   malaysiaDate,
@@ -64,6 +67,8 @@ export default function ITCalendar({
     [day, setDay] = useState(malaysiaDate(Date.now())),
     [filter, setFilter] = useState("All"),
     [person, setPerson] = useState("All")
+  const [leaveMode, setLeaveMode] = useState(false)
+  const [allDayLeave, setAllDayLeave] = useState(true)
   const [editing, setEditing] = useState<CalendarEvent | null>(null),
     [creating, setCreating] = useState(false),
     [selected, setSelected] = useState<CalendarEvent | null>(null),
@@ -143,15 +148,16 @@ export default function ITCalendar({
     setBusy(true)
     try {
       const data = new FormData(e.currentTarget),
-        startAt = parseCalendarTime(String(data.get("start"))),
-        endAt = parseCalendarTime(String(data.get("end")))
+        {startAt, endAt} = leaveTimes(String(data.get("start")), String(data.get("end")), leaveMode && allDayLeave)
       if (
         !Number.isFinite(startAt) ||
         !Number.isFinite(endAt) ||
         endAt <= startAt
       )
         throw Error("End time must be after start time.")
-      const title = String(data.get("title")).trim()
+      const category = String(data.get("category"))
+      const assigneeId = role === "IT Admin" ? String(data.get("assignee")) : uid
+      const title = leaveMode ? category : String(data.get("title")).trim()
       if (!title) throw Error("Enter an event title.")
       const id =
         editing?.id ||
@@ -160,17 +166,24 @@ export default function ITCalendar({
         title,
         startAt,
         endAt,
-        location: String(data.get("location") || ""),
+        location: leaveMode ? "" : String(data.get("location") || ""),
         notes: String(data.get("notes") || ""),
-        assigneeId: role === "IT Admin" ? String(data.get("assignee")) : uid,
-        ticketId: String(data.get("ticket") || ""),
-        status: String(data.get("status")),
-        category: String(data.get("category")),
+        assigneeId,
+        ticketId: leaveMode ? "" : String(data.get("ticket") || ""),
+        status: leaveMode ? "Planned" : String(data.get("status")),
+        category,
+        ...(leaveMode ? {allDay: allDayLeave} : {}),
         createdBy: editing?.createdBy || uid,
         createdAt: editing?.createdAt || Date.now(),
         updatedAt: Date.now(),
         source: "Helpdesk",
       })
+      if (leaveMode) {
+        setFilter("Leave")
+        setPerson(assigneeId)
+        setDay(malaysiaDate(startAt))
+        setMonth(malaysiaDate(startAt).slice(0, 7))
+      }
       setCreating(false)
       setEditing(null)
       setSelected(null)
@@ -220,16 +233,24 @@ export default function ITCalendar({
             </p>
           )}
         </div>
-        {canManageHelpdeskCalendar(role) && <button
+        {canManageHelpdeskCalendar(role) && <div className="calendar-toolbar-actions"><button
           className="primary-btn"
           onClick={() => {
             draftId.current = ""
             setEditing(null)
+            setLeaveMode(false)
             setCreating(true)
           }}
         >
           Add Helpdesk event
-        </button>}
+        </button><button className="secondary-btn" onClick={() => {
+          draftId.current = ""
+          setEditing(null)
+          setLeaveMode(true)
+          setAllDayLeave(true)
+          setCreating(true)
+          setError("")
+        }}>Apply Leave</button></div>}
       </section>
       <section className="panel calendar-toolbar">
         <div><h3>Reminders on this device</h3><label><input type="checkbox" checked={reminders.enabled} onChange={e=>changeReminders({...reminders,enabled:e.target.checked})}/> Calendar reminders</label><p><label>Notify <select value={reminders.minutes} onChange={e=>changeReminders({...reminders,minutes:Number(e.target.value)})}>{[0,5,15,30,60,1440].map(n=><option key={n} value={n}>{n===0?'At start':n===1440?'1 day before':`${n} minutes before`}</option>)}</select></label></p><label><input type="checkbox" checked={reminders.shared} onChange={e=>changeReminders({...reminders,shared:e.target.checked})}/> Include IT Calendar and Eizzat Calendar reminders</label><p>Timed events only. Keep the app synced. Android schedules local notifications; background changes require reopening the app. Browser/iPhone reminders require the app open.</p></div>
@@ -314,10 +335,10 @@ export default function ITCalendar({
                 <b>{Number(d.slice(-2))}</b>
                 {matches.slice(0, 2).map((e) => (
                   <span
-                    className={`calendar-chip source-${e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}
+                    className={`calendar-chip source-${isRecordedLeave(e) ? "Leave" : e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}
                     key={e.id}
                   >
-                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : ""}{e.title}
+                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : isRecordedLeave(e) ? `${label(team[e.assigneeId]?.name || "IT team member")} · ` : ""}{e.title}
                   </span>
                 ))}
                 {matches.length > 2 && (
@@ -339,13 +360,13 @@ export default function ITCalendar({
               key={e.id}
               onClick={() => setSelected(e)}
             >
-              <span className={`calendar-chip source-${e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}>
+              <span className={`calendar-chip source-${isRecordedLeave(e) ? "Leave" : e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}>
                 {eventCalendarLabel(e)}
               </span>
               <strong>{e.title}</strong>
               <span>
                 {e.allDay ? "All day" : `${time(e.startAt)} – ${time(e.endAt)}`}{" "}
-                · {e.status}
+                · {isRecordedLeave(e) ? "Recorded" : e.status}
               </span>
               <span>
                 {e.location}
@@ -367,12 +388,13 @@ export default function ITCalendar({
           <section className="panel calendar-dialog">
             <h2>{selected.title}</h2>
             <p>
-              {eventCalendarLabel(selected)} · {selected.status} · {selected.category}
+              {eventCalendarLabel(selected)} · {isRecordedLeave(selected) ? "Recorded" : selected.status} · {selected.category}
             </p>
             <p>
               {selected.allDay ? "All day · " : ""}
-              {time(selected.startAt)} – {time(selected.endAt)}
+              {selected.allDay ? `${malaysiaDate(selected.startAt)} – ${malaysiaDate(selected.endAt - 1)}` : `${time(selected.startAt)} – ${time(selected.endAt)}`}
             </p>
+            {isRecordedLeave(selected) && <p>On leave: {label(team[selected.assigneeId]?.name || "IT team member")}</p>}
             <p>{selected.location}</p>
             <p className="calendar-notes">{selected.notes}</p>
             {selected.ticketId &&
@@ -405,10 +427,12 @@ export default function ITCalendar({
                     className="primary-btn"
                     onClick={() => {
                       setEditing(selected)
+                      setLeaveMode(isRecordedLeave(selected))
+                      setAllDayLeave(!!selected.allDay)
                       setCreating(true)
                     }}
                   >
-                    Edit event
+                    {isRecordedLeave(selected) ? "Edit leave" : "Edit event"}
                   </button>
                   <button
                     className="secondary-btn"
@@ -445,18 +469,18 @@ export default function ITCalendar({
           className="modal-layer"
           role="dialog"
           aria-modal="true"
-          aria-label={editing ? "Edit event" : "Add event"}
+          aria-label={leaveMode ? (editing ? "Edit leave" : "Apply leave") : editing ? "Edit event" : "Add event"}
         >
           <form className="panel calendar-dialog" onSubmit={save}>
-            <h2>{editing ? "Edit event" : "Add event"}</h2>
+            <h2>{leaveMode ? (editing ? "Edit leave" : "Apply leave") : editing ? "Edit event" : "Add event"}</h2>
             {error && (
               <p role="alert" className="auth-message error">
                 {error}
               </p>
             )}
-            <p>Visible to IT staff and Management. This event is saved in Helpdesk only.</p>
+            <p>{leaveMode ? "Recorded immediately for IT scheduling only; official HR approval is separate. For temporary ticket coverage, use Leave & Handover. Visible to IT staff and Management." : "Visible to IT staff and Management. This event is saved in Helpdesk only."}</p>
             <fieldset disabled={busy} className="calendar-form">
-              <label>
+              {!leaveMode && <label>
                 Title
                 <input
                   name="title"
@@ -464,42 +488,45 @@ export default function ITCalendar({
                   maxLength={160}
                   defaultValue={editing?.title}
                 />
-              </label>
+              </label>}
               <label>
-                Category
+                {leaveMode ? "Leave type" : "Category"}
                 <select
                   name="category"
-                  defaultValue={editing?.category || "IT task"}
+                  defaultValue={editing?.category || (leaveMode ? leaveTypes[0] : "IT task")}
                 >
-                  {["IT task", "Site visit", "Ticket appointment"].map((v) => (
+                  {(leaveMode ? leaveTypes : ["IT task", "Site visit", "Ticket appointment"]).map((v) => (
                     <option key={v}>{v}</option>
                   ))}
                 </select>
               </label>
+              {leaveMode && <label>Duration<select value={allDayLeave ? "full" : "partial"} onChange={e => setAllDayLeave(e.target.value === "full")}><option value="full">Full day(s)</option><option value="partial">Partial day</option></select></label>}
               <label>
                 Starts (Malaysia time)
                 <input
-                  type="datetime-local"
+                  type={leaveMode && allDayLeave ? "date" : "datetime-local"}
+                  key={leaveMode && allDayLeave ? "date" : "time"}
                   name="start"
                   required
                   defaultValue={
-                    editing ? malaysiaInput(editing.startAt) : day + "T09:00"
+                    leaveMode && allDayLeave ? (editing ? malaysiaDate(editing.startAt) : day) : editing ? malaysiaInput(editing.startAt) : day + "T09:00"
                   }
                 />
               </label>
               <label>
-                Ends (Malaysia time)
+                {leaveMode && allDayLeave ? "Last day of leave (inclusive)" : "Ends (Malaysia time)"}
                 <input
-                  type="datetime-local"
+                  type={leaveMode && allDayLeave ? "date" : "datetime-local"}
+                  key={leaveMode && allDayLeave ? "date" : "time"}
                   name="end"
                   required
                   defaultValue={
-                    editing ? malaysiaInput(editing.endAt) : day + "T10:00"
+                    leaveMode && allDayLeave ? (editing ? malaysiaDate(editing.endAt - 1) : day) : editing ? malaysiaInput(editing.endAt) : day + "T10:00"
                   }
                 />
               </label>
               <label>
-                Assigned to
+                {leaveMode ? "Person on leave" : "Assigned to"}
                 <select
                   name="assignee"
                   defaultValue={editing?.assigneeId || uid}
@@ -512,6 +539,7 @@ export default function ITCalendar({
                   ))}
                 </select>
               </label>
+              {!leaveMode && <>
               <label>
                 Status
                 <select
@@ -550,8 +578,9 @@ export default function ITCalendar({
                   ))}
                 </select>
               </label>
+              </>}
               <label>
-                Notes
+                {leaveMode ? "Notes (optional; avoid private medical details)" : "Notes"}
                 <textarea
                   name="notes"
                   maxLength={2000}
@@ -560,7 +589,7 @@ export default function ITCalendar({
               </label>
               <div className="calendar-actions">
                 <button className="primary-btn" type="submit">
-                  {busy ? "Saving…" : "Save event"}
+                  {busy ? "Saving…" : leaveMode ? "Save leave" : "Save event"}
                 </button>
                 <button
                   className="secondary-btn"

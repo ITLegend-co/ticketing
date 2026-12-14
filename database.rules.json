@@ -321,7 +321,7 @@
       ],
       "$event": {
         ".write": "(auth != null && root.child('users').child(auth.uid).child('status').val() === 'Active' && (root.child('users').child(auth.uid).child('role').val() === 'IT Admin' || root.child('users').child(auth.uid).child('role').val() === 'IT Technician')) && ((root.child('users').child(auth.uid).child('role').val() === 'IT Admin') || ((!data.exists() && newData.child('assigneeId').val() === auth.uid) || (data.child('assigneeId').val() === auth.uid && (!newData.exists() || newData.child('assigneeId').val() === auth.uid))))",
-        ".validate": "newData.hasChildren(['title','startAt','endAt','location','notes','assigneeId','ticketId','status','category','createdBy','createdAt','updatedAt','source']) && newData.child('endAt').val() > newData.child('startAt').val()",
+        ".validate": "newData.hasChildren(['title','startAt','endAt','location','notes','assigneeId','ticketId','status','category','createdBy','createdAt','updatedAt','source']) && newData.child('endAt').val() > newData.child('startAt').val() && ((newData.child('category').val() === 'Annual Leave' || newData.child('category').val() === 'Medical Leave' || newData.child('category').val() === 'Emergency Leave' || newData.child('category').val() === 'Off Day' || newData.child('category').val() === 'Other Leave') ? (newData.child('allDay').isBoolean() && newData.child('title').val() === newData.child('category').val() && newData.child('ticketId').val() === '' && newData.child('location').val() === '' && newData.child('status').val() === 'Planned' && (newData.child('allDay').val() === false || ((newData.child('startAt').val() + 28800000) % 86400000 === 0 && (newData.child('endAt').val() + 28800000) % 86400000 === 0))) : !newData.child('allDay').exists())",
         "title": {
           ".validate": "newData.isString() && newData.val().length <= 160 && newData.val().length > 0"
         },
@@ -356,11 +356,12 @@
           ".validate": "newData.val() === 'Planned' || newData.val() === 'In Progress' || newData.val() === 'Completed' || newData.val() === 'Cancelled'"
         },
         "category": {
-          ".validate": "newData.val() === 'IT task' || newData.val() === 'Site visit' || newData.val() === 'Ticket appointment'"
+          ".validate": "newData.val() === 'IT task' || newData.val() === 'Site visit' || newData.val() === 'Ticket appointment' || newData.val() === 'Annual Leave' || newData.val() === 'Medical Leave' || newData.val() === 'Emergency Leave' || newData.val() === 'Off Day' || newData.val() === 'Other Leave'"
         },
         "ticketId": {
           ".validate": "newData.isString() && (newData.val() === '' || (data.exists() && newData.val() === data.val()) || (root.child('tickets').child(newData.val()).exists() && ((root.child('users').child(auth.uid).child('role').val() === 'IT Admin') || root.child('tickets').child(newData.val()).child('technicianId').val() === auth.uid || root.child('tickets').child(newData.val()).child('requesterId').val() === auth.uid)))"
         },
+        "allDay": { ".validate": "newData.isBoolean()" },
         "$other": {
           ".validate": false
         }
