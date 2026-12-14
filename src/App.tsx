@@ -522,7 +522,7 @@ export default function App() {
     {menuOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)}/>}
     <main className="main"><header className="topbar"><button className="icon-btn menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={21}/></button><span className="header-title">Mountain Torq IT Helpdesk · {operatorPortal ? "Staff portal" : "Request portal"}</span><span className="header-account">{profile.email}</span></header>
       <div className="content">
-        {backup && <p className="outbox">Temporary ticket coverage for {coverage?.adminName}. You can review and assign unassigned requests until {new Date(coverage!.endAt).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})} (Malaysia time).</p>}
+        {backup && <p className="outbox">Temporary ticket coverage for {displayName(coverage?.adminName || "IT team member")}. You can review and assign unassigned requests until {new Date(coverage!.endAt).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})} (Malaysia time).</p>}
         {offlineProfile && <p className="outbox">Offline draft mode — you can save a new request. Your account and access will be verified before it is sent.</p>}
         <PendingPhotos uid={user.uid} busy={busy || noteBusy} onUploaded={() => { setPhotoRevision(revision => revision + 1); setPhotoWarning(null); }} />
         {window.mtDesktop ? <SavedRequests uid={user.uid} restore={entry => { setRestored(entry); pendingSubmission.current = null; setTicketPhotos(entry.photos.filter(p => !p.sent).map(p => p.file)); setCreateError(""); setCreateOpen(true); }} /> : <Outbox uid={user.uid} />}
