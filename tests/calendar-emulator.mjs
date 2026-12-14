@@ -196,3 +196,14 @@ await expect(
 console.log(
   "Calendar emulator passed: role boundaries, assignment ownership, schema checks, immutable feed and unchanged ticket access.",
 )
+
+const leaveStart = Date.parse("2026-12-14T00:00:00+08:00")
+const leave = {...event,title:"Annual Leave",category:"Annual Leave",location:"",allDay:true,startAt:leaveStart,endAt:leaveStart+86400000}
+await expect(db("PUT","calendarEvents/leave",leave,a.token),200,"staff records own leave")
+await expect(db("PUT","calendarEvents/adminLeave",{...leave,createdBy:admin.id,assigneeId:b.id},admin.token),200,"admin records staff leave")
+await expect(db("PATCH","calendarEvents/leave",{category:"Off Day",title:"Off Day"},admin.token),200,"admin edits staff leave")
+await expect(db("PATCH","calendarEvents/leave",{title:"Other"},b.token),401,"another staff cannot edit leave")
+await expect(db("PATCH","calendarEvents/leave",{title:"Other"},management.token),401,"management cannot edit leave")
+await expect(db("PATCH","calendarEvents/leave",{startAt:leaveStart+3600000},admin.token),401,"all-day leave must start at midnight")
+await expect(db("PATCH","calendarEvents/leave",{allDay:false,startAt:leaveStart+3600000},admin.token),200,"partial-day leave")
+await expect(db("PUT","calendarEvents/badLeave",{...leave,assigneeId:b.id},a.token),401,"staff cannot record someone else's leave")
