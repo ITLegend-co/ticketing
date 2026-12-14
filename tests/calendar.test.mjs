@@ -4,6 +4,9 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 import {
   canUseCalendar,
+  leaveTimes,
+  eventCalendarLabel,
+  isRecordedLeave,
   matchesCalendarPerson,
   canEditEvent,
   parseCalendarTime,
@@ -170,4 +173,23 @@ test("People filter includes the corresponding Google Calendar and assigned even
   assert.deepEqual(matches("admin",{name:"IT Verification",role:"IT Admin"}), [true,false,true,false,false,true])
   assert.deepEqual(matches("tech",{name:"MT Eizzat",role:"IT Technician"}), [false,true,false,true,true,false])
   assert.deepEqual(matches("other",{name:"Other",role:"IT Technician"}), [false,false,false,false,false,false])
+})
+
+test("Recorded leave is filterable, editable under existing ownership, and uses inclusive dates", () => {
+  const event = {source:"Helpdesk",category:"Annual Leave",assigneeId:"staff"}
+  assert.equal(eventCalendarLabel(event),"Leave")
+  assert.equal(isRecordedLeave(event),true)
+  assert.equal(canEditEvent("IT Admin","admin",event),true)
+  assert.equal(canEditEvent("IT Technician","staff",event),true)
+  assert.equal(canEditEvent("IT Technician","other",event),false)
+  assert.equal(canEditEvent("Management","manager",event),false)
+  assert.equal(matchesCalendarPerson(event,"staff"),true)
+  assert.equal(matchesCalendarPerson(event,"admin"),false)
+  const full = leaveTimes("2026-12-14","2026-12-15",true)
+  assert.equal(full.startAt,Date.parse("2026-12-13T16:00Z"))
+  assert.equal(full.endAt-full.startAt,2*86400000)
+  assert.equal(overlapsDay(full,"2026-12-15"),true)
+  assert.equal(overlapsDay(full,"2026-12-16"),false)
+  const partial = leaveTimes("2026-12-14T09:00","2026-12-14T12:00",false)
+  assert.equal(partial.endAt-partial.startAt,3*3600000)
 })
