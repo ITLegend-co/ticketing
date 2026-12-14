@@ -20,6 +20,7 @@ import {
   overlapsDay,
   type CalendarEvent,
 } from "./calendar"
+import { displayName } from "./display-name"
 import "./calendar.css"
 type Person = { id: string; name: string; role: string; status: string }
 type Ticket = { id: string; subject: string }
@@ -33,8 +34,6 @@ type Feed = {
   windowStart?: number
   windowEnd?: number
 }
-const label = (name: string) =>
-  /^IT Verification$/i.test(name.trim()) ? "IT Admin" : name
 const time = (at: number) =>
   new Date(at).toLocaleString("en-MY", {
     timeZone: "Asia/Kuala_Lumpur",
@@ -309,7 +308,7 @@ export default function ITCalendar({
             <option value="All">All people</option>
             {Object.entries(team).map(([id, p]) => (
               <option key={id} value={id}>
-                {label(p.name)}
+                {displayName(p.name)}
               </option>
             ))}
           </select>
@@ -338,7 +337,7 @@ export default function ITCalendar({
                     className={`calendar-chip source-${isRecordedLeave(e) ? "Leave" : e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}
                     key={e.id}
                   >
-                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : isRecordedLeave(e) ? `${label(team[e.assigneeId]?.name || "IT team member")} · ` : ""}{e.title}
+                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : isRecordedLeave(e) ? `${displayName(team[e.assigneeId]?.name || "IT team member")} · ` : ""}{e.title}
                   </span>
                 ))}
                 {matches.length > 2 && (
@@ -371,7 +370,7 @@ export default function ITCalendar({
               <span>
                 {e.location}
                 {e.assigneeId
-                  ? ` · ${label(team[e.assigneeId]?.name || "IT team member")}`
+                  ? ` · ${displayName(team[e.assigneeId]?.name || "IT team member")}`
                   : ""}
               </span>
             </button>
@@ -394,7 +393,7 @@ export default function ITCalendar({
               {selected.allDay ? "All day · " : ""}
               {selected.allDay ? `${malaysiaDate(selected.startAt)} – ${malaysiaDate(selected.endAt - 1)}` : `${time(selected.startAt)} – ${time(selected.endAt)}`}
             </p>
-            {isRecordedLeave(selected) && <p>On leave: {label(team[selected.assigneeId]?.name || "IT team member")}</p>}
+            {isRecordedLeave(selected) && <p>On leave: {displayName(team[selected.assigneeId]?.name || "IT team member")}</p>}
             <p>{selected.location}</p>
             <p className="calendar-notes">{selected.notes}</p>
             {selected.ticketId &&
@@ -534,7 +533,7 @@ export default function ITCalendar({
                 >
                   {Object.entries(team).map(([id, p]) => (
                     <option key={id} value={id}>
-                      {label(p.name)}
+                      {displayName(p.name)}
                     </option>
                   ))}
                 </select>
