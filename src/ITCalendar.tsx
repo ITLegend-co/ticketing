@@ -34,6 +34,8 @@ type Feed = {
   windowStart?: number
   windowEnd?: number
 }
+const coverageTitle = (event: CalendarEvent) => event.source === "Leave" ? event.title.replace(/^(.+) — leave coverage$/, (_, name) => `${displayName(name)} — leave coverage`) : event.title
+const coverageNotes = (event: CalendarEvent) => event.source === "Leave" ? event.notes.replace(/^Backup: (.+)$/, (_, name) => `Backup: ${displayName(name)}`) : event.notes
 const time = (at: number) =>
   new Date(at).toLocaleString("en-MY", {
     timeZone: "Asia/Kuala_Lumpur",
@@ -115,6 +117,8 @@ export default function ITCalendar({
       .filter((p) => p.status === "Active" && canManageHelpdeskCalendar(p.role))
       .map((p) => [p.id, { name: p.name }] as const),
   ])
+  const selectedProfile = users.find(p => p.id === person) || (person === uid ? {name, role} : undefined)
+    || (team[person] ? {name:team[person].name, role:displayName(team[person].name) === "MT Adly" ? "IT Admin" : "IT Technician"} : undefined)
   const all = [
     ...events,
     ...Object.entries(feed.events || {}).map(([id, v]) => ({ ...v, id })),
@@ -123,7 +127,7 @@ export default function ITCalendar({
     .filter(
       (e) =>
         (filter === "All" || eventCalendarLabel(e) === filter) &&
-        matchesCalendarPerson(e, person, users.find((p) => p.id === person) || (person === uid ? {name, role} : undefined)),
+        matchesCalendarPerson(e, person, selectedProfile),
     )
     .sort((a, b) => a.startAt - b.startAt)
   const agenda = visible.filter((e) => overlapsDay(e, day))
@@ -337,7 +341,7 @@ export default function ITCalendar({
                     className={`calendar-chip source-${isRecordedLeave(e) ? "Leave" : e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}
                     key={e.id}
                   >
-                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : isRecordedLeave(e) ? `${displayName(team[e.assigneeId]?.name || "IT team member")} · ` : ""}{e.title}
+                    {e.source === "Google" ? `${eventCalendarLabel(e)} · ` : isRecordedLeave(e) ? `${displayName(team[e.assigneeId]?.name || "IT team member")} · ` : ""}{coverageTitle(e)}
                   </span>
                 ))}
                 {matches.length > 2 && (
@@ -362,7 +366,7 @@ export default function ITCalendar({
               <span className={`calendar-chip source-${isRecordedLeave(e) ? "Leave" : e.source}${e.calendarKey === "eizzat" ? " eizzat-calendar" : ""}`}>
                 {eventCalendarLabel(e)}
               </span>
-              <strong>{e.title}</strong>
+              <strong>{coverageTitle(e)}</strong>
               <span>
                 {e.allDay ? "All day" : `${time(e.startAt)} – ${time(e.endAt)}`}{" "}
                 · {isRecordedLeave(e) ? "Recorded" : e.status}
@@ -385,7 +389,7 @@ export default function ITCalendar({
           aria-label="Calendar event"
         >
           <section className="panel calendar-dialog">
-            <h2>{selected.title}</h2>
+            <h2>{coverageTitle(selected)}</h2>
             <p>
               {eventCalendarLabel(selected)} · {isRecordedLeave(selected) ? "Recorded" : selected.status} · {selected.category}
             </p>
@@ -395,7 +399,7 @@ export default function ITCalendar({
             </p>
             {isRecordedLeave(selected) && <p>On leave: {displayName(team[selected.assigneeId]?.name || "IT team member")}</p>}
             <p>{selected.location}</p>
-            <p className="calendar-notes">{selected.notes}</p>
+            <p className="calendar-notes">{coverageNotes(selected)}</p>
             {selected.ticketId &&
               (tickets.some((t) => t.id === selected.ticketId) ? (
                 <button
