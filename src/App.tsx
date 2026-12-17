@@ -29,7 +29,8 @@ import { canViewMonitoring } from "./monitoring";
 import ReportDownload from "./ReportDownload";
 import { ClipboardEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut, updatePassword } from "firebase/auth";
+import { EmailAuthProvider, onAuthStateChanged, reauthenticateWithCredential, signInWithEmailAndPassword, signOut, updatePassword } from "firebase/auth";
+import { finishTemporaryPassword } from "./temporary-password";
 import { equalTo, onValue, orderByChild, push, query, ref, remove, set, update } from "firebase/database";
 import DriveAttachments from "./DriveAttachments";
 import TicketPhotoPicker from "./TicketPhotoPicker";
@@ -108,6 +109,68 @@ function LoginScreen() {
     </form>
     <InstallApp/>
   </section></main>;
+}
+
+
+function TemporaryPasswordForm({ user }: { user: FirebaseUser }) {
+  const submitting = useRef(false);
+  const passwordChanged = useRef(false);
+  const [changed, setChanged] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const current = String(data.get("currentPassword") || "");
+    const next = String(data.get("newPassword") || "");
+    const confirmation = String(data.get("confirmPassword") || "");
+    submitting.current = true; setBusy(true); setError("");
+    try {
+      if (!navigator.onLine) throw new Error("Connect to the internet to update your password.");
+      await finishTemporaryPassword({
+        current, next, confirmation,
+        alreadyChanged: passwordChanged.current,
+        sessionIsCurrent: () => auth.currentUser?.uid === user.uid,
+        reauthenticate: async () => {
+          if (!user.email) throw new Error("No email is linked to this account. Contact IT Admin.");
+          await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, current));
+        },
+        change: () => updatePassword(user, next),
+        onChanged: () => { passwordChanged.current = true; setChanged(true); form.reset(); },
+        complete: async () => {
+          const token = await bounded(user.getIdToken(true));
+          if (auth.currentUser?.uid !== user.uid) throw new Error("Your session changed. Sign in again.");
+          await sendOnline(`${firebaseConfig.databaseURL}/users/${user.uid}.json?auth=${encodeURIComponent(token)}`, {mustChangePassword: false}, navigator.onLine, fetch, "PATCH");
+        },
+      });
+    } catch (caught) {
+      const code = typeof caught === "object" && caught && "code" in caught ? String(caught.code) : "";
+      setError(passwordChanged.current
+        ? "Your new password was saved, but setup is not confirmed. Retry Finish setup or sign in again with your new password."
+        : code.includes("wrong-password") || code.includes("invalid-credential")
+          ? "The current password is incorrect. Enter the password you last used to sign in."
+          : code.includes("requires-recent-login") || code.includes("user-token-expired") || code.includes("user-disabled")
+            ? "Please sign out and sign in again, then try changing your password."
+            : issueMessage(caught));
+    } finally { submitting.current = false; setBusy(false); }
+  }
+  return <main className="login-page">
+    <form className="ticket-modal credential-modal password-change" onSubmit={submit}>
+      <div className="credential-icon"><ShieldCheck size={28}/></div>
+      <h2>{changed ? "Finish password setup" : "Choose a new password"}</h2>
+      <p>{changed ? "Your password has been updated. Complete your account setup to continue." : "Confirm your current (temporary) password before choosing a new one."}</p>
+      {!changed && <>
+        <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required autoFocus disabled={busy}/></label>
+        <label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={8} required disabled={busy}/></label>
+        <label>Confirm new password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required disabled={busy}/></label>
+      </>}
+      {error && <div className="auth-message error" role="alert"><CircleAlert size={15}/>{error}</div>}
+      <button className="primary-btn" disabled={busy}>{busy ? "Updating…" : changed ? "Finish setup" : "Update password"}</button>
+      <button className="secondary-btn" type="button" disabled={busy} onClick={() => { logout().catch(caught => setError(issueMessage(caught))); }}>Sign out</button>
+    </form>
+  </main>;
 }
 
 export default function App() {
@@ -245,7 +308,9 @@ export default function App() {
     if (!user || !profile || offlineProfile || profile.status !== "Active") { setTickets([]); setTicketsLoading(false); return; }
     ticketsReady.current = false;
     setTicketsLoading(true);
-    if (operatorPortal && !isStaffRole(profile.role)) { setTickets([]); setTicketsLoading(false); return; }
+    if (profile.mustChangePassword) return <TemporaryPasswordForm key={user.uid} user={user} />;
+
+  if (operatorPortal && !isStaffRole(profile.role)) { setTickets([]); setTicketsLoading(false); return; }
     const own = query(ref(database, "tickets"), orderByChild("requesterId"), equalTo(user.uid));
     const sources = profile.role === "IT Technician"
       ? [own, query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(user.uid)), ...(backup ? [query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(""))] : [])]
@@ -522,13 +587,7 @@ export default function App() {
     } catch (error) { setDeleteError(issueMessage(error)); }
     finally { deletingTicket.current = false; setDeleting(false); }
   }
-  async function changePassword(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!user) return;
-    const password = String(new FormData(event.currentTarget).get("newPassword"));
-    try { await updatePassword(user, password); await update(ref(database, `users/${user.uid}`), { mustChangePassword: false }); notify("Password updated."); }
-    catch (error) { notify(issueMessage(error)); }
-  }
+
 
   if (authLoading || profileLoading) return <div className="auth-loading">Loading helpdesk…</div>;
   if (!user) return <LoginScreen />;
@@ -620,7 +679,6 @@ export default function App() {
         <p role="status">{welcomeStatus}</p><div className="credential-actions">{!welcomeSent && <button className="secondary-btn" disabled={userBusy} onClick={async () => { if (userSubmitting.current) return; userSubmitting.current = true; setUserBusy(true); try { await sendUserWelcome(credentials.uid, credentials.password); setWelcomeSent(true); setWelcomeStatus("Welcome email sent."); } catch { setWelcomeStatus("Email could not be confirmed. Check the Apps Script deployment and try again."); } finally { userSubmitting.current = false; setUserBusy(false); } }}>{userBusy ? "Sending…" : "Retry email"}</button>}<button className="primary-btn" disabled={userBusy} onClick={() => setCredentials(null)}>Done</button></div>
       </div>
     </div>}
-    {profile.mustChangePassword && <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Change temporary password"><div className="modal-backdrop"/><form className="ticket-modal credential-modal password-change" onSubmit={changePassword}><div className="credential-icon"><ShieldCheck size={23}/></div><h2>Choose a new password</h2><p>Your temporary password must be changed before continuing.</p><label>New password<input name="newPassword" type="password" minLength={8} required autoFocus/></label><button className="primary-btn">Update password</button></form></div>}
     {selectedLive && <div className="drawer-layer"><button className="drawer-backdrop" onClick={closeTicket}/><aside className="ticket-drawer"><div className="drawer-head"><span>Ticket #{selectedLive.id.slice(-7)}</span><button className="icon-btn" onClick={closeTicket}><X size={20}/></button></div><div className="drawer-body"><h2>{selectedLive.subject}</h2><p className="ticket-description">{selectedLive.description}</p><div className="detail-grid"><div><span>Requester</span><strong>{displayName(selectedLive.requester)}</strong></div><div><span>Created</span><strong>{displayDate(selectedLive.createdAt)}</strong></div><div><span>Department</span><strong>{selectedLive.department}</strong></div><div><span>Location</span><strong>{selectedLive.location}</strong></div><div><span>Category</span><strong>{selectedLive.category}</strong></div><div><span>Priority</span><strong>{selectedLive.reviewedAt ? selectedLive.priority : "Awaiting review"}</strong></div><div><span>Business impact</span><strong>{selectedLive.impact}</strong></div></div>
       {selectedLive.scheduledStart && selectedLive.deadline ? <div className="request-review-info">Scheduled start: {new Date(selectedLive.scheduledStart).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})} · Deadline: {new Date(selectedLive.deadline).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})}{selectedLive.status!=="Resolved" && selectedLive.deadline<Date.now() && <strong> · Overdue</strong>}</div> : null}
       <div className="request-review-info">{selectedLive.reviewedAt ? `Reviewed · ${selectedLive.priority} priority · Assigned to ${displayName(selectedLive.technician)}` : "Awaiting IT Admin review. Priority and assignment have not been set."}</div>
