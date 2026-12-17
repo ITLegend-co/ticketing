@@ -308,9 +308,7 @@ export default function App() {
     if (!user || !profile || offlineProfile || profile.status !== "Active") { setTickets([]); setTicketsLoading(false); return; }
     ticketsReady.current = false;
     setTicketsLoading(true);
-    if (profile.mustChangePassword) return <TemporaryPasswordForm key={user.uid} user={user} />;
-
-  if (operatorPortal && !isStaffRole(profile.role)) { setTickets([]); setTicketsLoading(false); return; }
+    if (operatorPortal && !isStaffRole(profile.role)) { setTickets([]); setTicketsLoading(false); return; }
     const own = query(ref(database, "tickets"), orderByChild("requesterId"), equalTo(user.uid));
     const sources = profile.role === "IT Technician"
       ? [own, query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(user.uid)), ...(backup ? [query(ref(database, "tickets"), orderByChild("technicianId"), equalTo(""))] : [])]
@@ -593,6 +591,8 @@ export default function App() {
   if (!user) return <LoginScreen />;
   if (!profile) return <main className="access-denied"><CircleAlert size={28} /><h1>Account access is not configured</h1><p>{loadError || "Your account needs a helpdesk user profile. Ask an IT Administrator to add your account."}</p><button className="secondary-btn" onClick={() => logout()}>Sign out</button></main>;
   if (profile.status !== "Active") return <main className="access-denied"><CircleAlert size={28} /><h1>Account suspended</h1><p>Contact an IT Administrator to restore access.</p><button className="secondary-btn" onClick={() => logout()}>Sign out</button></main>;
+
+  if (profile.mustChangePassword) return <TemporaryPasswordForm key={user.uid} user={user} />;
 
   if (operatorPortal && !isStaffRole(profile.role)) return <main className="access-denied"><ShieldCheck size={28}/><h1>Staff access only</h1><p>Use the request portal to submit and track your support requests.</p><a className="primary-btn" href={import.meta.env.BASE_URL}>Open request portal</a><button className="secondary-btn" onClick={() => logout()}>Sign out</button></main>;
 
