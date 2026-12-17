@@ -167,8 +167,10 @@ function TemporaryPasswordForm({ user }: { user: FirebaseUser }) {
         <label>Confirm new password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required disabled={busy}/></label>
       </>}
       {error && <div className="auth-message error" role="alert"><CircleAlert size={15}/>{error}</div>}
-      <button className="primary-btn" disabled={busy}>{busy ? "Updating…" : changed ? "Finish setup" : "Update password"}</button>
-      <button className="secondary-btn" type="button" disabled={busy} onClick={() => { logout().catch(caught => setError(issueMessage(caught))); }}>Sign out</button>
+      <div className="password-actions">
+        <button className="primary-btn" type="submit" disabled={busy}>{busy ? "Updating…" : changed ? "Finish setup" : "Update password"}</button>
+        <button className="secondary-btn" type="button" disabled={busy} onClick={() => { logout().catch(caught => setError(issueMessage(caught))); }}><LogOut size={15} aria-hidden="true"/>Sign out</button>
+      </div>
     </form>
   </main>;
 }
