@@ -22,7 +22,7 @@ import InstallApp from "./InstallApp";
 import Reminders from "./Reminders";
 import { useUpsReminders } from "./use-ups-reminders";
 import { useDesktopNotifications } from "./use-desktop-notifications";
-import { appendReplyPhotos, pastedPhotos } from "./paste-photos";
+import { appendPhotos, hasClipboardPhotos, pastedPhotos } from "./paste-photos";
 import { displayName } from "./display-name";
 import DeviceMonitoring from "./DeviceMonitoring";
 import { canViewMonitoring } from "./monitoring";
@@ -204,6 +204,17 @@ export default function App() {
   const ticketSubmitting = useRef(false);
   const [restored, setRestored] = useState<QueuedTicket | null>(null);
   const pendingSubmission = useRef<{ id: string; ticket: Omit<TicketItem, "id"> } | null>(null);
+  function pasteTicket(event: ClipboardEvent<HTMLFormElement>) {
+    if (!hasClipboardPhotos(event.clipboardData)) return;
+    event.preventDefault();
+    if (ticketSubmitting.current || busy) return;
+    if (!driveReady) { setCreateError("Photo uploads are currently unavailable."); return; }
+    try {
+      const files = pastedPhotos(event.clipboardData.items, event.clipboardData.files);
+      if (!files.length) throw new Error("Could not read the screenshot. Try Choose Files instead.");
+      setTicketPhotos(appendPhotos(ticketPhotos, files)); setCreateError("");
+    } catch (error) { setCreateError(issueMessage(error)); }
+  }
   function closeCreate() {
     if (ticketSubmitting.current) return;
     setRestored(null); pendingSubmission.current = null;
@@ -228,14 +239,14 @@ export default function App() {
   const [photoRevision, setPhotoRevision] = useState(0);
   useEffect(() => { pendingNote.current = null; setTicketDraft({}); setReplyDraft(""); setReplyPhotos([]); setReplyError(""); setReplyProgress(""); }, [selected?.id]);
   function pasteReply(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (!Array.from(event.clipboardData.items).some(item => item.kind === "file" && item.type.startsWith("image/"))) return;
+    if (!hasClipboardPhotos(event.clipboardData)) return;
     event.preventDefault();
     if (noteSubmitting.current) return;
     if (!driveReady) { setReplyError("Photo uploads are currently unavailable."); return; }
     try {
-      const files = pastedPhotos(event.clipboardData.items);
+      const files = pastedPhotos(event.clipboardData.items, event.clipboardData.files);
       if (!files.length) throw new Error("Could not read the screenshot. Try Add photos instead.");
-      setReplyPhotos(appendReplyPhotos(replyPhotos, files)); setReplyError("");
+      setReplyPhotos(appendPhotos(replyPhotos, files)); setReplyError("");
     } catch (error) { setReplyError(issueMessage(error)); }
   }
   function closeTicket() {
@@ -646,12 +657,12 @@ export default function App() {
         {page === "Users" && profile.role === "IT Admin" && <section className="panel users-panel"><div className="panel-heading users-heading"><div><h2>User directory</h2><p>{users.length} registered profile{users.length === 1 ? "" : "s"}</p></div><button className="text-btn" onClick={() => { setUserMode("link"); setUserError(""); setUserOpen(true); }}>Link existing account</button></div><div className="table-scroll"><table className="users-table"><thead><tr><th>User</th><th>Role</th><th>Department</th><th>Status</th><th>Security</th></tr></thead><tbody>{users.map((person) => <tr key={person.id}><td><div className="person user-person"><div className="mini-avatar">{initials(displayName(person.name))}</div><div><strong>{displayName(person.name)}</strong><span>{person.email}</span></div></div></td><td><select value={person.role} onChange={(e) => changeRole(person, e.target.value as Role)} disabled={person.id === user.uid} aria-label={`Role for ${displayName(person.name)}`}><option>Employee</option><option>IT Technician</option><option>IT Admin</option><option>Management</option></select></td><td>{person.department}</td><td>{person.status}</td><td><button className="reset-btn" onClick={async () => { try { await navigator.clipboard.writeText(portalLink(import.meta.env.BASE_URL, window.location.origin, person.role, person.email)); notify("Login link copied."); } catch { notify("Copy unavailable. Please try another browser."); } }}>Copy login link</button><button className="reset-btn" onClick={async () => { try { await sendUserPasswordReset(person.email); notify("Password reset email sent."); } catch (error) { notify(issueMessage(error)); } }}>Send reset email</button></td></tr>)}</tbody></table>{!users.length && <div className="empty-state">No user profiles found.</div>}</div></section>}
       </div>
     </main>
-    {createOpen && <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Submit request"><button className="modal-backdrop" aria-label="Close request form" disabled={busy} onClick={closeCreate}/><form className="ticket-modal" onSubmit={createTicket}><div className="modal-heading"><div><h2>Submit support request</h2><p>Describe the issue so the IT team can help.</p></div><button type="button" className="icon-btn" aria-label="Close request form" disabled={busy} onClick={closeCreate}><X size={20}/></button></div><fieldset className="form-body" disabled={busy}>
+    {createOpen && <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Submit request"><button className="modal-backdrop" aria-label="Close request form" disabled={busy} onClick={closeCreate}/><form className="ticket-modal" onSubmit={createTicket} onPaste={pasteTicket}><div className="modal-heading"><div><h2>Submit support request</h2><p>Describe the issue so the IT team can help.</p></div><button type="button" className="icon-btn" aria-label="Close request form" disabled={busy} onClick={closeCreate}><X size={20}/></button></div><fieldset className="form-body" disabled={busy}>
       <label className="full">Subject<input name="subject" defaultValue={restored?.ticket.subject || ""} required maxLength={160} autoFocus placeholder="Short summary of the issue"/></label><label className="full">Description<textarea name="description" defaultValue={restored?.ticket.description || ""} required rows={4} placeholder="What happened, and how is it affecting your work?"/></label>
       <label>Category<select name="category" required defaultValue={restored?.ticket.category || ""}><option value="" disabled>Select category</option><option>Hardware</option><option>Software</option><option>Network</option><option>Access</option><option>Email</option><option>Other</option></select></label>
       <div className="request-review-info full">IT Admin will review your request, determine its priority, and assign an IT person.</div>
       <label>Location<input name="location" defaultValue={restored?.ticket.location || ""} placeholder="e.g. KK Office" required/></label><label>Business impact<select name="impact" defaultValue={restored?.ticket.impact || "Single User"}><option>Single User</option><option>Multiple Users</option><option>Department</option><option>Entire Company</option></select></label>
-      {driveReady && <TicketPhotoPicker files={ticketPhotos} onChange={setTicketPhotos} disabled={busy}/>}
+      {driveReady && <TicketPhotoPicker files={ticketPhotos} onChange={files => { setTicketPhotos(files); setCreateError(""); }} disabled={busy} pasteHint/>}
       {createError && <div className="auth-message error full" role="alert">{createError}</div>}
       {busy && <div className="submission-progress full" role="status">{submitProgress} Please keep this page open.</div>}
     </fieldset><div className="modal-actions"><button type="button" className="secondary-btn" disabled={busy} onClick={closeCreate}>Cancel</button><button className="primary-btn" disabled={busy}>{busy ? submitProgress : "Submit request"}</button></div></form></div>}
