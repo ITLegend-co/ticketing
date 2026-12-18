@@ -39,6 +39,9 @@ button:disabled { cursor: wait; opacity: .65; }
 .auth-message.success { color: #27785f; background: #e9f7f2; }
 .setup-switch { display: flex; justify-content: center; gap: 5px; margin-top: 24px; padding-top: 18px; border-top: 1px solid #edf0f3; color: #9199a8; font-size: 9px; }
 .setup-switch button { padding: 0; border: 0; color: #2759c8; background: none; font-size: 9px; font-weight: 600; }
+.helpdesk-info-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 16px; margin-top: 20px; padding-top: 12px; border-top: 1px solid #e2e6ed; }
+.helpdesk-info-links a { padding: 6px 0; color: #305789; font-size: 11px; text-decoration: none; text-underline-offset: 3px; }
+.helpdesk-info-links a:hover, .helpdesk-info-links a:focus-visible { color: #1744ac; text-decoration: underline; }
 .login-footer { margin: 0; color: #98a1b1; font-size: 9px; }
 
 .app-shell { min-height: 100vh; }

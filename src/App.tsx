@@ -108,6 +108,11 @@ function LoginScreen() {
       <button className="primary-btn login-submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
     </form>
     <InstallApp/>
+    <nav className="helpdesk-info-links" aria-label="Helpdesk information">
+      <a referrerPolicy="no-referrer" href={import.meta.env.BASE_URL + "home.html"}>About Helpdesk</a>
+      <a referrerPolicy="no-referrer" href={import.meta.env.BASE_URL + "privacy.html"}>Privacy Policy</a>
+      <a referrerPolicy="no-referrer" href={import.meta.env.BASE_URL + "terms.html"}>Terms of Service</a>
+    </nav>
   </section></main>;
 }
 
