@@ -1,8 +1,6 @@
-Reliability update
+Ticket activity notifications
 
-- Supports the hosted offline app shell. After opening and signing in online once, staff can reopen offline and compose saved requests. Live account permissions are verified before delivery.
-- Mobile requests interrupted by a connection failure are retained under their original ticket ID for background retry.
-- Failed attachments remain available through Retry photos without resending a ticket or reply.
-- Admin and technician permissions remain checked by Firebase when connected.
-
-- IT Calendar: native local reminders for previously synced events, with notification permission enabled. App must be reopened to refresh changed schedules; Android battery restrictions can delay reminders.
+- Tap the bell after signing in to enable notifications and send a test.
+- Receive role-based alerts for new requests, assignments, replies and status or priority changes. Tap to open an accessible ticket. Lock-screen messages do not include subjects or replies.
+- In-app alerts work immediately. Background push requires IT to connect Firebase Cloud Messaging and the Apps Script sender. Until then, keep the app open.
+- Calendar reminders and queued upload confirmations still use their own notification channels.

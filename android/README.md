@@ -1,6 +1,6 @@
 # Android release setup
 
-The app is a dedicated Android WebView client of the HTTPS helpdesk. It uses existing Firebase accounts and role rules; no Firebase configuration change is required. It supports native local calendar reminders for previously synced events. There is no server push: reopen the app to refresh schedule changes; Android battery restrictions can delay delivery. Notifications use generic text to avoid exposing private calendar details in the background.
+The app is a dedicated Android WebView client of the HTTPS helpdesk. It uses existing Firebase accounts and role rules; no Firebase configuration change is required. It supports native local calendar reminders for previously synced events. For ticket notifications, see [Mobile ticket alerts](../MOBILE-TICKET-ALERTS.md). Calendar reminders are still local: reopen the app to refresh schedule changes; Android battery restrictions can delay delivery. Notifications use generic text to avoid exposing private calendar details in the background.
 
 ## Build
 
