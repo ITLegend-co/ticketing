@@ -16,6 +16,10 @@ function doPost(event) {
     if (!text || text.length > Math.ceil(MAX_BYTES * 4 / 3) + 20000) throw new Error('Upload is too large.');
     const request = JSON.parse(text);
     if (request.action === 'welcome') return output_(sendWelcome_(request));
+    if (["phoneConfig", "phoneRegister", "phoneTest", "phoneRemove"].includes(request.action)) {
+      try { return output_(phoneAction_(request)); }
+      catch (error) { return output_({ ok: false, error: "Phone notifications are not connected. Check your account or ask IT to check setup." }); }
+    }
     const access = authorize_(request);
     if (request.action === 'notify') {
       if (!access.canUpload) throw new Error('You cannot send request notifications.');
