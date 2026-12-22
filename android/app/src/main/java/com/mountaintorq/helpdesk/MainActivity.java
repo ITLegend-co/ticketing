@@ -76,6 +76,9 @@ public class MainActivity extends Activity {
       }
     });
     if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
+      WebViewCompat.addWebMessageListener(web,"MTTicketAlerts",Collections.singleton("https://itlegend-co.github.io"),(view,event,origin,mainFrame,reply)->{
+        if (mainFrame && NavigationPolicy.trusted(view.getUrl())) ticketRequest(event.getData(),reply);
+      });
       WebViewCompat.addWebMessageListener(web,"MTOutbox",Collections.singleton("https://itlegend-co.github.io"),(view,event,origin,mainFrame,reply)->{
         if(!mainFrame || !NavigationPolicy.trusted(view.getUrl()))return;
         String data=event.getData();if(data==null||data.length()>36*1024*1024)return;
@@ -135,10 +138,83 @@ public class MainActivity extends Activity {
         web.evaluateJavascript(script,null);
       } else external(url);
     });
-    if(getIntent().getBooleanExtra("calendar",false)) web.loadUrl(HOME+"?calendar=1");
+    String ticket=ticketFrom(getIntent());
+    if (ticket!=null && state==null) web.loadUrl(HOME+"?ticket="+Uri.encode(ticket));
+    else if(getIntent().getBooleanExtra("calendar",false)) web.loadUrl(HOME+"?calendar=1");
     else if(state==null || web.restoreState(state)==null) web.loadUrl(HOME);
   }
-  @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("calendar",false)&&web!=null)web.loadUrl(HOME+"?calendar=1");}
+  private androidx.webkit.JavaScriptReplyProxy permissionReply;
+  private String permissionId;
+
+  private void ticketReply(androidx.webkit.JavaScriptReplyProxy reply,String id,boolean ok,String token) {
+    try {
+      if (!isDestroyed() && NavigationPolicy.trusted(web.getUrl())) {
+        JSONObject response=new JSONObject().put("requestId",id).put("ok",ok);
+        if (token!=null) response.put("token",token);
+        reply.postMessage(response.toString());
+      }
+    } catch (Exception ignored) { /* The originating page was closed. */ }
+  }
+
+  @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results) {
+    super.onRequestPermissionsResult(requestCode,permissions,results);
+    if (requestCode==14 && permissionReply!=null) {
+      ticketReply(permissionReply,permissionId,TicketAlerts.allowed(this),null);
+      permissionReply=null; permissionId=null;
+    }
+  }
+
+  private void ticketRequest(String raw,androidx.webkit.JavaScriptReplyProxy reply) {
+    if (raw==null || raw.length()>4096) return;
+    try {
+      JSONObject request=new JSONObject(raw);
+      String id=request.getString("requestId"), action=request.getString("action");
+      String binding=request.optString("binding");
+      if (!id.matches("[0-9a-f]{32}")) return;
+      if ("permission".equals(action) && android.os.Build.VERSION.SDK_INT>=33 &&
+          checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED &&
+          permissionReply==null) {
+        permissionReply=reply;permissionId=id;
+        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},14);
+        return;
+      }
+      boolean ok=false;
+      switch(action) {
+        case "permission": ok=TicketAlerts.allowed(this);break;
+        case "bind": ok=TicketAlerts.bind(this,binding);break;
+        case "clear": ok=TicketAlerts.clear(this,binding);break;
+        case "show": ok=TicketAlerts.show(this,binding,request.optString("ticketId"),request.optString("eventId"),request.optString("title"));break;
+        case "token":
+          try {
+            TicketAlerts.connect(getApplicationContext(),binding,request.getString("appId"),request.getString("apiKey")).getToken()
+              .addOnCompleteListener(task->{
+                boolean valid=task.isSuccessful() && TicketAlerts.bound(this,binding);
+                ticketReply(reply,id,valid,valid?task.getResult():null);
+              });
+            return;
+          } catch (RuntimeException ignored) { break; }
+        default: break;
+      }
+      ticketReply(reply,id,ok,null);
+    } catch (Exception ignored) { /* Ignore malformed bridge requests. */ }
+  }
+
+  private String ticketFrom(Intent intent) {
+    String id=intent.getStringExtra("ticket");
+    return id!=null && id.matches("[a-zA-Z0-9_-]{1,120}") &&
+      TicketAlerts.bound(this,intent.getStringExtra("ticketBinding")) ? id : null;
+  }
+
+  @Override protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent); setIntent(intent);
+    if (web==null) return;
+    String ticket=ticketFrom(intent);
+    if (ticket!=null) {
+      if (NavigationPolicy.trusted(web.getUrl())) {
+        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mt-ticket-click',{detail:"+JSONObject.quote(ticket)+"}))",null);
+      } else web.loadUrl(HOME+"?ticket="+Uri.encode(ticket));
+    } else if (intent.getBooleanExtra("calendar",false)) web.loadUrl(HOME+"?calendar=1");
+  }
   private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
   private void external(String url){
     if(url==null || !url.startsWith("https://")) {toast("This link cannot be opened in the app.");return;}

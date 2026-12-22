@@ -1,3 +1,5 @@
+import MobileTicketAlerts, { onPhone } from "./MobileTicketAlerts";
+import { disableDevice, phoneDevice } from "./phone-delivery";
 import { malaysiaInput, parseCalendarTime } from "./calendar";
 import { useCalendarReminders } from "./use-calendar-reminders";
 import { CalendarDays } from "lucide-react";
@@ -72,6 +74,7 @@ const issueMessage = (error: unknown) => {
 
 
 async function logout() {
+  if (onPhone) await disableDevice().catch(()=>{});
   if (hasNativeOutbox()) await nativeSession("");
   await signOut(auth);
   window.mtCalendar?.sync("", []);
@@ -276,6 +279,7 @@ export default function App() {
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(""), 4500); };
 
   useEffect(() => onAuthStateChanged(auth, (next) => {
+    if (onPhone && phoneDevice()?.uid !== next?.uid) void disableDevice().catch(()=>{});
     if (!next && hasNativeOutbox()) void nativeSession("").catch(() => {});
     ticketsReady.current = false;
     setRestored(null); pendingSubmission.current = null;
@@ -306,6 +310,7 @@ export default function App() {
     const stop = onValue(ref(database, `users/${user.uid}`), snapshot => {
       verified = true; clearTimeout(timer); setOfflineProfile(false);
       const value = snapshot.exists() ? { id: user.uid, ...snapshot.val() } : null;
+      if (onPhone && (value?.status !== "Active" || value.mustChangePassword)) void disableDevice().catch(()=>{});
       setProfile(value); setProfileLoading(false);
       try {
         if (value?.status === "Active") localStorage.setItem(key, JSON.stringify({ name: value.name, department: value.department }));
@@ -627,7 +632,15 @@ export default function App() {
       <div className="sidebar-user"><div className="avatar avatar-navy">{initials(displayName(profile.name))}</div><div><strong>{displayName(profile.name)}</strong><span>{profile.role}</span></div><button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={() => logout()}><LogOut size={18}/></button></div>
     </aside>
     {menuOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)}/>}
-    <main className="main"><header className="topbar"><button className="icon-btn menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={21}/></button><span className="header-title">Mountain Torq IT Helpdesk · {operatorPortal ? "Staff portal" : "Request portal"}</span><span className="header-account">{profile.email}</span></header>
+    <main className="main"><header className="topbar"><button className="icon-btn menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={21}/></button><span className="header-title">Mountain Torq IT Helpdesk · {operatorPortal ? "Staff portal" : "Request portal"}</span><span className="header-account">{profile.email}</span>
+      {onPhone && !offlineProfile && <MobileTicketAlerts key={user.uid+":"+profile.role+":"+backup}
+        uid={user.uid} role={backup ? "Ticket Backup" : profile.role} tickets={tickets}
+        ready={!ticketsLoading && ticketsReady.current && !loadError}
+        open={id=>{
+          if ((createOpen || (selected && selected.id!==id)) && !window.confirm("Leave the current form and open this ticket? Unsaved edits may be lost.")) return;
+          setMenuOpen(false);setCreateOpen(false);setLinkedTicket(id);
+        }}/>}
+      </header>
       <div className="content">
         {backup && <p className="outbox">Temporary ticket coverage for {displayName(coverage?.adminName || "IT team member")}. You can review and assign unassigned requests until {new Date(coverage!.endAt).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})} (Malaysia time).</p>}
         {offlineProfile && <p className="outbox">Offline draft mode — you can save a new request. Your account and access will be verified before it is sent.</p>}
